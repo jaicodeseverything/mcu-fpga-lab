@@ -149,5 +149,15 @@ int main(void) {
     char name[VS_NAME];
     assert(vs_module_end("/* endmodule */ module x(); endmodule module tb;",name)>0);
     assert(!strcmp(name,"x") && vs_has_code(" // hi\n module tb;") && !vs_has_code(" // hi\n"));
+    valid("module g(input a, input b, input c, output ya, output yn, output yo, output ynr, output yx, output yxn, output yb, output ynt, output ya3);"
+          " and u1(ya,a,b); nand u2(yn,a,b); or u3(yo,a,b); nor u4(ynr,a,b);"
+          " xor u5(yx,a,b); xnor u6(yxn,a,b); buf u7(yb,a); not (ynt,a); and (ya3,a,b,c); endmodule");
+    in[0]=1; in[1]=0; in[2]=1;
+    assert(!vs_eval(&c,in,out));
+    assert(out[3]==0 && out[4]==1 && out[5]==1 && out[6]==0 && out[7]==1 && out[8]==0 && out[9]==1 && out[10]==0 && out[11]==0);
+    in[0]=1; in[1]=1; in[2]=1;
+    assert(!vs_eval(&c,in,out));
+    assert(out[3]==1 && out[4]==0 && out[5]==1 && out[6]==0 && out[7]==0 && out[8]==1 && out[9]==1 && out[10]==0 && out[11]==1);
+    assert(vs_compile(&c,"module g(input a, output y); and u1(y,a); endmodule")!=0);
     puts("All simulator tests passed");
 }

@@ -156,7 +156,7 @@ The directive maps an unsigned output of 1–16 bits to one LEDC channel. Its fi
 
 ## Language limits
 
-Supported constructs include `input`, `output`, `wire`, `reg`, `assign`, `always @(posedge clk)`, nonblocking register assignments, unsigned `[N:0]` declarations, constant bit/part selects, bitwise operations, `!`, `+`, `-`, comparisons and `?:`. Registers initialize to zero in the simulator.
+Supported constructs include `input`, `output`, `wire`, `reg`, `assign`, structural gate primitives (`and`, `nand`, `or`, `nor`, `xor`, `xnor`, `buf`, `not` with optional instance names and multi-input gates; see `examples/gates.v`), `always @(posedge clk)`, nonblocking register assignments, unsigned `[N:0]` declarations, constant bit/part selects, bitwise operations, `!`, `+`, `-`, comparisons and `?:`. Registers initialize to zero in the simulator.
 
 Signed arithmetic, arbitrary packed ranges, X/Z values, positional module connections and general concurrent testbenches remain unsupported. Timing is not cycle-accurate to a physical FPGA.
 

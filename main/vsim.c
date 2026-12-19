@@ -122,6 +122,54 @@ static int addnode(parser *p,int op,int a,int b,int c,int w,uint32_t v) {
     if(p->c->nn>=VS_MAX_NODES) {fail(p,"Expression too large"); return -1;}
     int n=p->c->nn++; p->c->nodes[n]=(vs_node){op,a,b,c,w,v}; return n;
 }
+static int gate_kind(const char *s) {
+    if(!strcmp(s,"and")) return 1;
+    if(!strcmp(s,"nand")) return 2;
+    if(!strcmp(s,"or")) return 3;
+    if(!strcmp(s,"nor")) return 4;
+    if(!strcmp(s,"xor")) return 5;
+    if(!strcmp(s,"xnor")) return 6;
+    if(!strcmp(s,"buf")) return 7;
+    if(!strcmp(s,"not")) return 8;
+    return 0;
+}
+static int gate_primitive(parser *p,int g) {
+    next(p); // consume gate keyword
+    if(ident(p)) next(p); // optional instance name
+    need(p,"(");
+    int out=find(p,p->tok);
+    if(out<0 || p->c->signals[out].kind==IN || p->c->signals[out].is_reg ||
+       !p->c->signals[out].kind || p->c->signals[out].root>=0) {
+        fail(p,"Invalid or multiply driven gate output"); return -1;
+    }
+    int w=p->c->signals[out].width;
+    next(p); need(p,",");
+    int in=find(p,p->tok);
+    if(in<0) {fail(p,"Undeclared gate input"); return -1;}
+    int acc=addnode(p,REF,in,0,0,p->c->signals[in].width,0);
+    next(p);
+    if(g>=7) {
+        if(take(p,",")) {fail(p,"buf/not accept a single input"); return -1;}
+        need(p,")"); need(p,";");
+        if(g==8) acc=addnode(p,INV,acc,0,0,w,0);
+    } else {
+        int op=(g==1||g==2)?AND:(g==3||g==4)?OR:XOR;
+        int count=1;
+        while(take(p,",")) {
+            int nxt=find(p,p->tok);
+            if(nxt<0) {fail(p,"Undeclared gate input"); return -1;}
+            int rhs=addnode(p,REF,nxt,0,0,p->c->signals[nxt].width,0);
+            acc=addnode(p,op,acc,rhs,0,w,0);
+            count++; next(p);
+        }
+        if(count<2) {fail(p,"Logic gate requires at least two inputs"); return -1;}
+        need(p,")"); need(p,";");
+        if(g==2||g==4||g==6) acc=addnode(p,INV,acc,0,0,w,0);
+    }
+    if(p->bad) return -1;
+    p->c->signals[out].root=acc;
+    return 0;
+}
 // Convert the just-declared reg into a bank of independently stored words.
 static void declare_memory(parser *p,int first) {
     int hi=decimal(p); need(p,":"); int lo=decimal(p); need(p,"]");
@@ -509,6 +557,8 @@ static int compile_module(vs_circuit *c,const design *d,int index,int level) {
             }
             statement(&p,-1,0);
             p.comb=0;
+        } else if(gate_kind(p.tok)) {
+            if(gate_primitive(&p,gate_kind(p.tok))) break;
         } else if(ident(&p)) {
             if(instance(&p)) break;
         } else fail(&p,"Unsupported statement");
