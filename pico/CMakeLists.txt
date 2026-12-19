@@ -18,10 +18,10 @@ foreach(file ff.c ff.h diskio.h)
     configure_file("${FATFS_DIR}/${file}" "${CMAKE_BINARY_DIR}/fatfs/${file}" COPYONLY)
 endforeach()
 configure_file(ffconf.h "${CMAKE_BINARY_DIR}/fatfs/ffconf.h" COPYONLY)
-add_executable(mcu_fpga_lab_pico main.c storage.c diskio.c usb_descriptors.c io.c
+add_executable(mcu_fpga_lab_pico main.c storage.c diskio.c usb_descriptors.c io.c wireless.c
     ../main/vsim.c "${CMAKE_BINARY_DIR}/fatfs/ff.c")
 target_include_directories(mcu_fpga_lab_pico PRIVATE . ../main "${CMAKE_BINARY_DIR}/fatfs")
-target_link_libraries(mcu_fpga_lab_pico pico_stdlib pico_unique_id pico_cyw43_arch_none
+target_link_libraries(mcu_fpga_lab_pico pico_stdlib pico_unique_id pico_cyw43_arch_lwip_poll
     hardware_flash hardware_sync hardware_pwm hardware_clocks tinyusb_device)
 pico_enable_stdio_usb(mcu_fpga_lab_pico 0)
 pico_enable_stdio_uart(mcu_fpga_lab_pico 1)
@@ -31,5 +31,5 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_custom_command(TARGET mcu_fpga_lab_pico POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:mcu_fpga_lab_pico> ${CMAKE_CURRENT_BINARY_DIR}/firmware-raw.bin
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/make_uf2.py
-        ${CMAKE_CURRENT_BINARY_DIR}/firmware-raw.bin ${CMAKE_CURRENT_BINARY_DIR}/MCU-FPGA-Lab-Pico-W.uf2
+        ${CMAKE_CURRENT_BINARY_DIR}/firmware-raw.bin ${CMAKE_CURRENT_BINARY_DIR}/MCU-FPGA-Lab-Pico-Pico-W.uf2
     VERBATIM)

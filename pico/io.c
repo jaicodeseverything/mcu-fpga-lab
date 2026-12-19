@@ -1,6 +1,7 @@
 #include "io.h"
 #include "pico/stdlib.h"
 #include "pico/cyw43_arch.h"
+#include "wireless.h"
 #include "hardware/pwm.h"
 #include "hardware/clocks.h"
 #include <stdio.h>
@@ -12,7 +13,8 @@ typedef struct {int signal,pin,pwm_hz; unsigned slice,channel,wrap;} mapping;
 static struct {
     const vs_circuit *c;
     mapping map[12];
-    int count,clock,hz,enabled,led,cyw;
+    int count,clock,hz,enabled,led,cyw,w_present,w_connected,w_rx,w_tx;
+    bool last_tx;
     uint32_t in[VS_MAX_SIGNALS],state[VS_MAX_SIGNALS],previous[VS_MAX_SIGNALS];
     uint64_t next;
     bool high;
@@ -27,8 +29,9 @@ void lab_io_stop(void) {
         if(m.pwm_hz) pwm_set_enabled(m.slice,false);
         gpio_deinit(m.pin);
     }
-    if(io.cyw) cyw43_arch_deinit();
+    if(io.led>=0 && !lab_wireless_present()) gpio_deinit(25);
     memset(&io,0,sizeof(io)); io.clock=-1; io.led=-1; io.hz=10;
+    io.w_present=io.w_connected=io.w_rx=io.w_tx=-1;
 }
 void lab_io_start(const vs_circuit *c,const char *source) {
     lab_io_stop(); io.c=c;
@@ -52,6 +55,13 @@ void lab_io_start(const vs_circuit *c,const char *source) {
                 } else if(!strcmp(cmd,"@pico_led")) {
                     if(fields!=2 || io.led>=0 || sig->kind!=2 || sig->width!=1) goto bad;
                     io.led=id;
+                } else if(!strcmp(cmd,"@wifi_present") || !strcmp(cmd,"@wifi_connected") || !strcmp(cmd,"@wifi_rx") || !strcmp(cmd,"@wifi_tx")) {
+                    int *slot=!strcmp(cmd,"@wifi_present")?&io.w_present:
+                              !strcmp(cmd,"@wifi_connected")?&io.w_connected:
+                              !strcmp(cmd,"@wifi_rx")?&io.w_rx:&io.w_tx;
+                    int kind=slot==&io.w_tx?2:1;
+                    if(fields!=2 || *slot>=0 || sig->kind!=kind || sig->width!=1) goto bad;
+                    *slot=id;
                 } else if(!strcmp(cmd,"@gpio") || !strcmp(cmd,"@pwm")) {
                     int pwm=!strcmp(cmd,"@pwm");
                     if(fields!=(pwm?4:3) || pin<2 || pin>22 || io.count>=12) goto bad;
@@ -66,10 +76,10 @@ void lab_io_start(const vs_circuit *c,const char *source) {
         s=*end?end+1:end;
     }
     if(io.clock>=0) for(int j=0;j<io.count;j++) if(io.map[j].signal==io.clock) goto bad;
-    if(!io.count && io.clock<0 && io.led<0) return;
+    if(!io.count && io.clock<0 && io.led<0 && io.w_present<0 && io.w_connected<0 && io.w_rx<0 && io.w_tx<0) return;
     if(io.led>=0) {
-        if(cyw43_arch_init()) goto bad;
-        io.cyw=1; cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,0);
+        if(lab_wireless_present()) cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,0);
+        else {gpio_init(25); gpio_set_dir(25,GPIO_OUT); gpio_put(25,0);}
     }
     for(int j=0;j<io.count;j++) {
         mapping *m=&io.map[j];
@@ -104,6 +114,9 @@ void lab_io_poll(void) {
         if(io.c->signals[m.signal].kind==1) io.in[m.signal]=gpio_get(m.pin);
     }
     if(io.clock>=0) io.in[io.clock]=io.high;
+    if(io.w_present>=0) io.in[io.w_present]=lab_wireless_present();
+    if(io.w_connected>=0) io.in[io.w_connected]=lab_wireless_connected();
+    if(io.w_rx>=0) io.in[io.w_rx]=lab_wireless_rx();
     uint32_t val[VS_MAX_SIGNALS];
     if(vs_event(io.c,io.in,io.previous,io.state,val)) {printf("IO event limit reached\n"); lab_io_stop(); return;}
     memcpy(io.previous,val,io.c->ns*sizeof(*val));
@@ -114,5 +127,12 @@ void lab_io_poll(void) {
             pwm_set_chan_level(m.slice,m.channel,(uint16_t)(((uint64_t)val[m.signal]*m.wrap)/max));
         } else gpio_put(m.pin,val[m.signal]&1);
     }
-    if(io.led>=0) cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,val[io.led]&1);
+    if(io.led>=0) {
+        if(lab_wireless_present()) cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,val[io.led]&1);
+        else gpio_put(25,val[io.led]&1);
+    }
+    if(io.w_tx>=0) {
+        bool bit=(val[io.w_tx]&1)!=0;
+        if(bit!=io.last_tx && lab_wireless_connected()) {lab_wireless_tx(bit); io.last_tx=bit;}
+    }
 }

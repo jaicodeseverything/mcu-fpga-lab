@@ -1,1 +1,0 @@
-d64abf76eb384e2e6b371857665b6ffa90edeb2b9f72f90d1bfe4d2020756a60  MCU-FPGA-Lab-Pico-W.uf2

@@ -1,12 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
-: "${PICO_SDK_PATH:?Set PICO_SDK_PATH to a pico-sdk checkout with tinyusb and cyw43-driver submodules}"
-cmake -S pico -B build-pico-w -G Ninja -DPICO_SDK_PATH="$PICO_SDK_PATH" -DPICO_BOARD=pico_w
-cmake --build build-pico-w
-mkdir -p release-firmware
-cp build-pico-w/MCU-FPGA-Lab-Pico-W.uf2 release-firmware/
-(cd release-firmware && sha256sum MCU-FPGA-Lab-Pico-W.uf2 > PICO-W-SHA256SUMS.txt)
-if [ -f release-firmware/SHA256SUMS.txt ]; then
-  python3 scripts/sync-website-firmware.py
-fi
+exec "$(dirname "$0")/build-pico-unified.sh" "$@"

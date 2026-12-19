@@ -15,8 +15,8 @@ const firmwareManifest = {
     "size": 392512,
     "sha256": "5d6393237c3760373a6ddc67277030ac61c7f061a4b5c2e9ba710841c10be1d9"
   },
-  "MCU-FPGA-Lab-Pico-W.uf2": {
-    "size": 747008,
-    "sha256": "d64abf76eb384e2e6b371857665b6ffa90edeb2b9f72f90d1bfe4d2020756a60"
+  "MCU-FPGA-Lab-Pico-Pico-W.uf2": {
+    "size": 857600,
+    "sha256": "be3f2f065835d21ff306987ea5674ae0997da7a7610fd87ba29d5e283262abf4"
   }
 };

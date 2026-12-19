@@ -90,3 +90,5 @@ Desktop.ini
 !website/firmware/*.bin
 /build-pico-w/
 !website/firmware/*.uf2
+
+/build-pico-unified/

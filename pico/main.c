@@ -4,6 +4,7 @@
 #include "ff.h"
 #include "storage.h"
 #include "io.h"
+#include "wireless.h"
 #include "vsim.h"
 #include <stdio.h>
 #include <string.h>
@@ -118,9 +119,12 @@ static void simulate(void) {
     else if(!recording || wave_failed) snprintf(report,sizeof(report),"OK: simulation completed. Waveform unavailable or exceeds 16 KiB.\n");
 }
 static void run_and_report(void) {
+    lab_wireless_configure();
     simulate();
     size_t used=strlen(report);
     snprintf(report+used,sizeof(report)-used,"Boot self-test: %s\n",selftest_ok?"PASS":"FAIL");
+    used=strlen(report);
+    snprintf(report+used,sizeof(report)-used,"Wireless chip: %s\n",lab_wireless_present()?"detected":"absent or unavailable");
     FIL f; UINT wrote;
     if(f_open(&f,"status.txt",FA_WRITE|FA_CREATE_ALWAYS)==FR_OK) {
         f_write(&f,report,strlen(report),&wrote); f_close(&f);
@@ -153,7 +157,7 @@ static bool format_disk(void) {
     f_close(&f); return ok;
 }
 void tud_msc_inquiry_cb(uint8_t lun,uint8_t vendor[8],uint8_t product[16],uint8_t rev[4]) {
-    (void)lun; memcpy(vendor,"MCU Lab ",8); memcpy(product,"Pico W Storage  ",16); memcpy(rev,"0300",4);
+    (void)lun; memcpy(vendor,"MCU Lab ",8); memcpy(product,"Pico Storage    ",16); memcpy(rev,"0300",4);
 }
 bool tud_msc_test_unit_ready_cb(uint8_t lun) {
     (void)lun; if(ejected) {tud_msc_set_sense(0,0x02,0x3a,0); return false;} return true;
@@ -188,6 +192,7 @@ void tud_umount_cb(void) {
 }
 static __attribute__((noreturn,used,noinline)) void application(void) {
     stdio_init_all();
+    lab_wireless_init();
     selftest_ok=boot_selftest();
     printf("Simulator self-test: %s\n",selftest_ok?"PASS":"FAIL");
     bool loaded=lab_storage_load();
@@ -211,6 +216,7 @@ static __attribute__((noreturn,used,noinline)) void application(void) {
                 } else printf("Filesystem mount failed; saved host image preserved\n");
             }
         }
+        lab_wireless_poll();
         lab_io_poll();
         tight_loop_contents();
     }
