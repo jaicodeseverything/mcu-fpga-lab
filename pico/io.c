@@ -15,6 +15,8 @@ static struct {
     const vs_circuit *c;
     mapping map[12];
     int count,clock,hz,enabled,led,cyw,w_present,w_connected,w_rx,w_tx;
+    int pll_clk,pll_lock,pll_mul,pll_div,pll_hz;
+    uint32_t pll_ticks;
     int b_present,b_connected,b_rx,b_tx;
     int c_present,c_connected,c_rx,c_tx;
     bool last_tx,last_ble_tx,last_bt_tx;
@@ -35,6 +37,7 @@ void lab_io_stop(void) {
     if(io.led>=0 && !lab_wireless_present()) gpio_deinit(25);
     lab_bt_stop();
     memset(&io,0,sizeof(io)); io.clock=-1; io.led=-1; io.hz=10;
+    io.pll_clk=-1; io.pll_lock=-1; io.pll_mul=1; io.pll_div=1; io.pll_hz=0; io.pll_ticks=0;
     io.w_present=io.w_connected=io.w_rx=io.w_tx=-1;
     io.b_present=io.b_connected=io.b_rx=io.b_tx=-1;
     io.c_present=io.c_connected=io.c_rx=io.c_tx=-1;
@@ -58,6 +61,12 @@ void lab_io_start(const vs_circuit *c,const char *source) {
                 if(!strcmp(cmd,"@clock")) {
                     if(fields!=3 || io.clock>=0 || sig->kind!=1 || sig->width!=1 || pin<1 || pin>100) goto bad;
                     io.clock=id; io.hz=pin;
+                } else if(!strcmp(cmd,"@pll")) {
+                    if(fields!=4 || io.pll_clk>=0 || sig->kind!=1 || sig->width!=1 || pin<1 || pin>32 || hz<1 || hz>32) goto bad;
+                    io.pll_clk=id; io.pll_mul=pin; io.pll_div=hz;
+                } else if(!strcmp(cmd,"@pll_lock")) {
+                    if(fields!=2 || io.pll_lock>=0 || sig->kind!=1 || sig->width!=1) goto bad;
+                    io.pll_lock=id;
                 } else if(!strcmp(cmd,"@pico_led")) {
                     if(fields!=2 || io.led>=0 || sig->kind!=2 || sig->width!=1) goto bad;
                     io.led=id;
@@ -95,10 +104,19 @@ void lab_io_start(const vs_circuit *c,const char *source) {
         }
         s=*end?end+1:end;
     }
+    if(io.pll_clk>=0) {
+        int eff=(io.hz*io.pll_mul)/io.pll_div;
+        if(eff<1) eff=1;
+        if(eff>1000) eff=1000;
+        io.pll_hz=eff;
+        io.clock=io.pll_clk;
+        io.hz=eff;
+        printf("PLL configured: *%d/%d -> %d Hz\n",io.pll_mul,io.pll_div,io.pll_hz);
+    }
     if(io.clock>=0) for(int j=0;j<io.count;j++) if(io.map[j].signal==io.clock) goto bad;
     bool want_ble=(io.b_present>=0 || io.b_connected>=0 || io.b_rx>=0 || io.b_tx>=0);
     bool want_bt=(io.c_present>=0 || io.c_connected>=0 || io.c_rx>=0 || io.c_tx>=0);
-    if(!io.count && io.clock<0 && io.led<0 && io.w_present<0 && io.w_connected<0 && io.w_rx<0 && io.w_tx<0 && !want_ble && !want_bt) return;
+    if(!io.count && io.clock<0 && io.pll_clk<0 && io.pll_lock<0 && io.led<0 && io.w_present<0 && io.w_connected<0 && io.w_rx<0 && io.w_tx<0 && !want_ble && !want_bt) return;
     if(want_ble || want_bt) lab_bt_start(want_ble, want_bt);
     if(io.led>=0) {
         if(lab_wireless_present()) cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,0);
@@ -137,6 +155,10 @@ void lab_io_poll(void) {
         if(io.c->signals[m.signal].kind==1) io.in[m.signal]=gpio_get(m.pin);
     }
     if(io.clock>=0) io.in[io.clock]=io.high;
+    if(io.pll_lock>=0) {
+        if(io.pll_ticks<4) io.pll_ticks++;
+        io.in[io.pll_lock]=(io.pll_ticks>=4)?1:0;
+    }
     if(io.w_present>=0) io.in[io.w_present]=lab_wireless_present();
     if(io.w_connected>=0) io.in[io.w_connected]=lab_wireless_connected();
     if(io.w_rx>=0) io.in[io.w_rx]=lab_wireless_rx();

@@ -19,6 +19,8 @@ static struct {
     const vs_circuit *c;
     mapping map[MAX_MAP];
     int count, clock, hz, pwm_index, configured;
+    int pll_clk, pll_lock, pll_mul, pll_div, pll_hz;
+    uint32_t pll_ticks;
     int w_present, w_connected, w_rx, w_tx;
     int b_present, b_connected, b_rx, b_tx;
     bool last_tx, last_ble_tx;
@@ -37,6 +39,7 @@ static int signal_id(const vs_circuit *c,const char *name) {
 static int allowed_pin(int pin) {return pin>=4 && pin<=18;}
 static int parse(const vs_circuit *c,const char *src) {
     io.clock=-1; io.hz=10; io.pwm_index=-1;
+    io.pll_clk=-1; io.pll_lock=-1; io.pll_mul=1; io.pll_div=1; io.pll_hz=0; io.pll_ticks=0;
     io.w_present=io.w_connected=io.w_rx=io.w_tx=-1;
     io.b_present=io.b_connected=io.b_rx=io.b_tx=-1;
     while(*src) {
@@ -56,6 +59,14 @@ static int parse(const vs_circuit *c,const char *src) {
                     if(fields!=3 || io.clock>=0 || c->signals[id].kind!=1 ||
                        c->signals[id].width!=1 || pin<1 || pin>100) return -1;
                     io.clock=id; io.hz=pin;
+                } else if(!strcmp(cmd,"@pll")) {
+                    if(fields!=4 || io.pll_clk>=0 || c->signals[id].kind!=1 ||
+                       c->signals[id].width!=1 || pin<1 || pin>32 || hz<1 || hz>32) return -1;
+                    io.pll_clk=id; io.pll_mul=pin; io.pll_div=hz;
+                } else if(!strcmp(cmd,"@pll_lock")) {
+                    if(fields!=2 || io.pll_lock>=0 || c->signals[id].kind!=1 ||
+                       c->signals[id].width!=1) return -1;
+                    io.pll_lock=id;
                 } else if(!strcmp(cmd,"@wifi_present") || !strcmp(cmd,"@wifi_connected") ||
                           !strcmp(cmd,"@wifi_rx") || !strcmp(cmd,"@wifi_tx")) {
                     int *slot=!strcmp(cmd,"@wifi_present")?&io.w_present:
@@ -90,6 +101,14 @@ static int parse(const vs_circuit *c,const char *src) {
         }
         src=*end?end+1:end;
     }
+    if(io.pll_clk>=0) {
+        int eff=(io.hz*io.pll_mul)/io.pll_div;
+        if(eff<1) eff=1;
+        if(eff>1000) eff=1000;
+        io.pll_hz=eff;
+        io.clock=io.pll_clk;
+        io.hz=eff;
+    }
     if(c->seq_count && io.clock>=0 && c->clock!=io.clock) return -1;
     for(int j=0;j<io.count;j++) if(io.map[j].signal==io.clock) return -1;
     return 0;
@@ -120,6 +139,10 @@ static void runner(void *arg) {
             if(io.c->signals[m.signal].kind==1) in[m.signal]=gpio_get_level(m.pin);
         }
         if(io.clock>=0) in[io.clock]=high;
+        if(io.pll_lock>=0) {
+            if(io.pll_ticks<4) io.pll_ticks++;
+            in[io.pll_lock]=(io.pll_ticks>=4)?1:0;
+        }
         lab_wifi_poll();
         if(io.w_present>=0) in[io.w_present]=lab_wifi_present();
         if(io.w_connected>=0) in[io.w_connected]=lab_wifi_connected();
@@ -165,7 +188,8 @@ void io_start(const vs_circuit *c,const char *source) {
     io.c=c;
     if(parse(c,source)) {ESP_LOGE(TAG,"Invalid IO directive; physical IO disabled"); io_stop(); return;}
     bool want_ble=(io.b_present>=0 || io.b_connected>=0 || io.b_rx>=0 || io.b_tx>=0);
-    if(!io.count && io.clock<0 && io.w_present<0 && io.w_connected<0 && io.w_rx<0 && io.w_tx<0 && !want_ble) return;
+    if(!io.count && io.clock<0 && io.pll_clk<0 && io.pll_lock<0 && io.w_present<0 && io.w_connected<0 && io.w_rx<0 && io.w_tx<0 && !want_ble) return;
+    if(io.pll_hz>0) ESP_LOGI(TAG,"PLL configured: *%d/%d -> %d Hz",io.pll_mul,io.pll_div,io.pll_hz);
     if(want_ble) lab_ble_start();
     if(c->seq_count && io.clock<0) {ESP_LOGE(TAG,"Clocked IO needs @clock name Hz"); io_stop(); return;}
     for(int j=0;j<io.count;j++) {

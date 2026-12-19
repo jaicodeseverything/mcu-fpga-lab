@@ -14,8 +14,8 @@ function update() {
   link.href = '/firmware/' + filename;
   link.textContent = pico ? 'Download .uf2 ↓' : 'Download .bin ↓';
   document.getElementById('install-note').textContent = pico ?
-    'Shared Pico / Pico W build (v0.7.0) with Wi-Fi, BLE & Classic BT SPP. Wireless requires a detected CYW43439 chip. Back up existing firmware first.' :
-    'ESP32-S3 build (v0.7.0) with Wi-Fi (UDP 4242) & BLE GATT. Back up important board data first. A full image writes the bootloader, partition table and app. App images require the existing MCU FPGA Lab partition layout.';
+    'Shared Pico / Pico W build (v0.8.0) with PLL, Wi-Fi, BLE & Classic BT SPP. Wireless requires a detected CYW43439 chip. Back up existing firmware first.' :
+    'ESP32-S3 build (v0.8.0) with PLL, Wi-Fi (UDP 4242) & BLE GATT. Back up important board data first. A full image writes the bootloader, partition table and app. App images require the existing MCU FPGA Lab partition layout.';
   document.getElementById('command').textContent = pico ?
     'Hold BOOTSEL while connecting the Pico or Pico W, then copy ' + filename + ' to RPI-RP2.' :
     'python -m esptool --chip esp32s3 -p /dev/ttyACM0 write-flash ' +

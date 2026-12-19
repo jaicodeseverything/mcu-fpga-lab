@@ -47,7 +47,7 @@ python -m esptool --chip esp32s3 -p /dev/ttyACM0 write-flash 0x0 MCU-FPGA-Lab-ES
 python -m esptool --chip esp32s3 -p /dev/ttyACM0 write-flash 0x10000 MCU-FPGA-Lab-ESP32-S3-no-psram-app.bin
 ```
 
-Use the corresponding octal-psram filename for an octal module. Check SHA256SUMS.txt from the release before flashing. Native USB and UART wiring vary by board. The Octal build has been compiled and its configuration checked, and physical boot on an octal module remains unverified.
+Use the corresponding octal-psram filename for an octal module. Check SHA256SUMS.txt from the release before flashing. Native USB and UART wiring vary by board. The Octal PSRAM build has been physically verified on an 8 MB octal-PSRAM ESP32-S3 (boot, PSRAM test, all self-tests, eject execution, and NimBLE BLE GATT).
 
 Rebuild both variants with `./scripts/build-s3-variants.sh`. Images and checksums are written to `release-firmware/`.
 
@@ -207,6 +207,28 @@ Presence means the chip probe succeeded. Connected means the Wi-Fi link has an
 IP address. UDP listens on port 4242 and takes the low bit of the first byte.
 A change to send_bit while connected sends one byte to the configured peer on
 port 4242. UDP is unauthenticated. Use a trusted local network.
+
+### PLL control (`@pll` & `@pll_lock`)
+
+Both **ESP32-S3** and **Pico / Pico W** support software PLL clock scaling via comments in `project.v`:
+
+```verilog
+// @pll clk 4 2
+// @pll_lock locked
+// @gpio led 4
+module pll_demo(input clk, input locked, output led);
+    reg [3:0] count;
+    always @(posedge clk) begin
+        if (locked) count <= count + 4'd1;
+        else count <= 4'd0;
+    end
+    assign led = count[3];
+endmodule
+```
+
+- `// @pll <sig> <mul> <div>` scales the base `@clock` frequency (default `10 Hz` if `@clock` is omitted) by `mul / div` (`mul`, `div` in `1–32`, clamped to `1–1000 Hz`).
+- `// @pll_lock <sig>` binds a 1-bit input that stays low for the first 4 ticks and goes high once locked.
+- See `examples/pll_demo.v`.
 
 ### Bluetooth (BLE & Classic SPP)
 
