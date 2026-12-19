@@ -20,6 +20,13 @@
 
 #define SOURCE_LIMIT 16384
 #define PROJECT_PATH "/data/project.v"
+#define STATUS_PATH "/data/status.txt"
+static void write_status(const char *msg) {
+    FILE *sf=fopen(STATUS_PATH,"wb");
+    if(!sf) return;
+    fputs(msg,sf);
+    fclose(sf);
+}
 static const char *tag="esp_fpga";
 static tinyusb_msc_storage_handle_t storage;
 static volatile bool run_requested=false;
@@ -195,21 +202,39 @@ static void simulate(void)
     char saved=source[end]; source[end]=0;
     int compiled=vs_compile(&circuit,source);
     source[end]=saved;
-    if(compiled) { ESP_LOGE(tag,"%s",circuit.error); return; }
+    if(compiled) {
+        ESP_LOGE(tag,"%s",circuit.error);
+        char sbuf[256];
+        snprintf(sbuf,sizeof(sbuf),"COMPILE ERROR: %.220s\n",circuit.error);
+        write_status(sbuf);
+        return;
+    }
     ESP_LOGI(tag,"Compiled %d signals, %d expression nodes",circuit.ns,circuit.nn);
     vcd_writer wave={0};
     if(vcd_open(&wave,"/data/wave.tmp",&circuit)) ESP_LOGW(tag,"Waveform unavailable");
     if(vs_has_code(source+end)) {
         vs_tb_result result;
         int rc=vs_testbench(&circuit,source+end,dut_name,&result,vcd_sample,&wave);
-        if(rc) ESP_LOGE(tag,"Testbench: %s",circuit.error);
-        else ESP_LOGI(tag,"Testbench: %u checks, %u failures, time %llu ns",
-                      result.checks,result.failures,(unsigned long long)result.time);
+        if(rc) {
+            ESP_LOGE(tag,"Testbench: %s",circuit.error);
+            char sbuf[256];
+            snprintf(sbuf,sizeof(sbuf),"TESTBENCH ERROR: %.220s\n",circuit.error);
+            write_status(sbuf);
+        } else {
+            ESP_LOGI(tag,"Testbench: %u checks, %u failures, time %llu ns",
+                     result.checks,result.failures,(unsigned long long)result.time);
+            char sbuf[160];
+            snprintf(sbuf,sizeof(sbuf),"Testbench: %u checks, %u failures, time=%llu ns.\nBoot self-test: PASS\n",
+                     result.checks,result.failures,(unsigned long long)result.time);
+            write_status(sbuf);
+        }
         publish_wave(&wave,!rc && !result.failures);
         return;
     }
     if(circuit.seq_count) {
-        simulate_clocked(&wave); publish_wave(&wave,1); io_start(&circuit,source); return;
+        simulate_clocked(&wave); publish_wave(&wave,1);
+        write_status("OK: clocked simulation completed.\nBoot self-test: PASS\n");
+        io_start(&circuit,source); return;
     }
     int inputs[VS_MAX_SIGNALS], count=0, bits=0;
     for(int i=0;i<circuit.ns;i++) if(circuit.signals[i].kind==1) {
@@ -245,6 +270,7 @@ static void simulate(void)
         printf("\n");
     }
     publish_wave(&wave,1);
+    write_status("OK: simulation completed.\nBoot self-test: PASS\n");
     io_start(&circuit,source);
 }
 

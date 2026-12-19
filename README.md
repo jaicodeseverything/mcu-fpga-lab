@@ -194,7 +194,7 @@ Signed arithmetic, arbitrary packed ranges, X/Z values, positional module connec
 - `main/wifi_runtime.c` implements ESP32-S3 station Wi-Fi and UDP port 4242 configured by `wifi.txt`.
 - `main/ble_runtime.c` implements ESP32-S3 NimBLE GATT (`MCU-FPGA-Lab`).
 - `main/main.c` handles USB storage, boot self-tests and serial output.
-- `examples/` contains sample projects.
+- `examples/` contains sample projects (`adder.v`, `ble_demo.v`, `bt_classic_demo.v`, `case_mux.v`, `counter.v`, `enabled_counter.v`, `events.v`, `gates.v`, `gpio_clock.v`, `gpio_counter.v`, `hierarchy.v`, `mux.v`, `operators.v`, `pll_demo.v`, `pwm.v`, `ram.v`, `ram_testbench.v`, `testbench.v`, `wifi_demo.v`).
 - `tests/` and `scripts/` contain host tests and QEMU helpers.
 
 ## Shared Pico / Pico W firmware

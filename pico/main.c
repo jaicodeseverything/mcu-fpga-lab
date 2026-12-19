@@ -103,8 +103,26 @@ static void simulate(void) {
             printf("\n");
         }
     } else {
-        for(unsigned sample=0;sample<4;sample++) {
-            for(int i=0;i<circuit.ns;i++) if(circuit.signals[i].kind==1) in[i]=sample&1?UINT32_MAX:0;
+        int inputs[VS_MAX_SIGNALS], count=0, bits=0;
+        for(int i=0;i<circuit.ns;i++) if(circuit.signals[i].kind==1) {
+            inputs[count++]=i; bits+=circuit.signals[i].width;
+        }
+        unsigned total=(bits<=4)?(1u<<bits):8u;
+        for(unsigned sample=0;sample<total;sample++) {
+            if(bits<=4) {
+                unsigned shift=0;
+                for(int j=0;j<count;j++) {
+                    int w=circuit.signals[inputs[j]].width;
+                    in[inputs[j]]=(sample>>shift)&((1u<<w)-1);
+                    shift+=w;
+                }
+            } else {
+                for(int j=0;j<count;j++) {
+                    int w=circuit.signals[inputs[j]].width;
+                    uint32_t m=w==32?UINT32_MAX:((1u<<w)-1);
+                    in[inputs[j]]=(sample&1)?m:0;
+                }
+            }
             if(vs_eval(&circuit,in,out)) {success=false; break;}
             if(recording) trace_wave(NULL,sample,out);
         }

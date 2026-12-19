@@ -129,10 +129,10 @@ def check_esp32s3(port: str, flash_bin: str | None, timeout_s: float) -> bool:
     return ok
 
 
-def check_pico(drive: str) -> bool:
+def check_drive(drive: str, label: str) -> bool:
     root = Path(drive)
     if not root.is_dir():
-        print(f"FAIL: Pico Lab drive not found at {root}")
+        print(f"FAIL: {label} Lab drive not found at {root}")
         return False
     ok = True
     for fname in ("PROJECT.V", "STATUS.TXT", "WAVE.VCD"):
@@ -164,6 +164,10 @@ def check_pico(drive: str) -> bool:
     return ok
 
 
+def check_pico(drive: str) -> bool:
+    return check_drive(drive, "Pico")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="MCU FPGA Lab cross-platform board test suite")
     ap.add_argument("--board", choices=["esp32s3", "pico"], required=True, help="Target board family")
@@ -177,6 +181,8 @@ def main() -> int:
         if not args.port:
             ap.error("--port is required for --board esp32s3")
         passed = check_esp32s3(args.port, args.flash, args.timeout)
+        if passed and args.drive:
+            passed = check_drive(args.drive, "ESP32-S3")
     else:
         if not args.drive:
             ap.error("--drive is required for --board pico")
