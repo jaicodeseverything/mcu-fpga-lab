@@ -1,22 +1,22 @@
 const firmwareManifest = {
   "MCU-FPGA-Lab-ESP32-S3-no-psram-app.bin": {
-    "size": 915344,
-    "sha256": "3e7da529ab1c8a79294eb862089ddcb4aeda64c6327e97775c1402369914890e"
+    "size": 1152400,
+    "sha256": "482b17e8f05ee0bb9c07add06a485e73dc2f34e203453e527d480450068f62f1"
   },
   "MCU-FPGA-Lab-ESP32-S3-no-psram-full.bin": {
-    "size": 980880,
-    "sha256": "1cf7e67bdd18ee716a12b826fa62f5a6e3488af16cc9191ab43205696d68be84"
+    "size": 1217936,
+    "sha256": "0ffaa5f2beedd7072b29208ee1c291bff66872a4fa78fd3830965b751c6cabe2"
   },
   "MCU-FPGA-Lab-ESP32-S3-octal-psram-app.bin": {
-    "size": 928080,
-    "sha256": "602113876cfd9e399576bd424ffe8ddbc442c59ba5393dbc9a50580106b416cf"
+    "size": 1165344,
+    "sha256": "fb113112c2d5433eddbacd224420be478c216cbbe36beebfbbe3237c4c11100e"
   },
   "MCU-FPGA-Lab-ESP32-S3-octal-psram-full.bin": {
-    "size": 993616,
-    "sha256": "e4c651ccffd9f4f6597f1505dcf7907345a5e78d36a1af71e5965ed7f207d04f"
+    "size": 1230880,
+    "sha256": "7932fef08dae164eab60b596f702504f95ed47b777297e2e4d7d43c975fdb7ee"
   },
   "MCU-FPGA-Lab-Pico-Pico-W.uf2": {
-    "size": 858112,
-    "sha256": "57a4f4850c2e0a1529b44ab6fdb1ede1772e1209442c9749a94818b9dd8cf747"
+    "size": 1229824,
+    "sha256": "84cdf64ed823dca1bc716d9fbbeca4a61ffe033728e929d42689062cc2b939da"
   }
 };

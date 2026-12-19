@@ -18,7 +18,7 @@ foreach(file ff.c ff.h diskio.h)
     configure_file("${FATFS_DIR}/${file}" "${CMAKE_BINARY_DIR}/fatfs/${file}" COPYONLY)
 endforeach()
 configure_file(ffconf.h "${CMAKE_BINARY_DIR}/fatfs/ffconf.h" COPYONLY)
-add_executable(mcu_fpga_lab_pico main.c storage.c diskio.c usb_descriptors.c io.c wireless.c
+add_executable(mcu_fpga_lab_pico main.c storage.c diskio.c usb_descriptors.c io.c wireless.c bt_runtime.c
     ../main/vsim.c "${CMAKE_BINARY_DIR}/fatfs/ff.c")
 # Use generic 03h boot stage2 at CLKDIV=4 and extended XOSC startup delay so
 # Pico / Pico W boards with alternate flash chips or slower crystals boot reliably.
@@ -28,7 +28,9 @@ pico_set_boot_stage2(mcu_fpga_lab_pico bs2_generic_03h)
 target_compile_definitions(mcu_fpga_lab_pico PRIVATE PICO_XOSC_STARTUP_DELAY_MULTIPLIER=64)
 target_include_directories(mcu_fpga_lab_pico PRIVATE . ../main "${CMAKE_BINARY_DIR}/fatfs")
 target_link_libraries(mcu_fpga_lab_pico pico_stdlib pico_unique_id pico_cyw43_arch_lwip_poll
+    pico_btstack_ble pico_btstack_classic pico_btstack_cyw43
     hardware_flash hardware_sync hardware_pwm hardware_clocks tinyusb_device)
+pico_btstack_make_gatt_header(mcu_fpga_lab_pico PRIVATE "${CMAKE_CURRENT_LIST_DIR}/lab_bt.gatt")
 pico_enable_stdio_usb(mcu_fpga_lab_pico 0)
 pico_enable_stdio_uart(mcu_fpga_lab_pico 1)
 pico_add_extra_outputs(mcu_fpga_lab_pico)

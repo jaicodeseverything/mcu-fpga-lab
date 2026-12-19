@@ -164,8 +164,9 @@ Signed arithmetic, arbitrary packed ranges, X/Z values, positional module connec
 
 - `main/vsim.c` and `main/vsim.h` implement parsing, simulation and testbenches.
 - `main/vcd.c` writes VCD waveforms.
-- `main/io_runtime.c` handles opt-in GPIO, the software clock, LEDC PWM and Wi-Fi signal bindings.
+- `main/io_runtime.c` handles opt-in GPIO, the software clock, LEDC PWM, Wi-Fi and BLE signal bindings.
 - `main/wifi_runtime.c` implements ESP32-S3 station Wi-Fi and UDP port 4242 configured by `wifi.txt`.
+- `main/ble_runtime.c` implements ESP32-S3 NimBLE GATT (`MCU-FPGA-Lab`).
 - `main/main.c` handles USB storage, boot self-tests and serial output.
 - `examples/` contains sample projects.
 - `tests/` and `scripts/` contain host tests and QEMU helpers.
@@ -207,6 +208,22 @@ IP address. UDP listens on port 4242 and takes the low bit of the first byte.
 A change to send_bit while connected sends one byte to the configured peer on
 port 4242. UDP is unauthenticated. Use a trusted local network.
 
+### Bluetooth (BLE & Classic SPP)
+
+Both **ESP32-S3** (NimBLE) and **Pico W** (BTstack) support **BLE** advertising as `MCU-FPGA-Lab` with a custom 128-bit GATT service (`6e400001-b5a3-f393-e0a9-e50e24dcca9e`, RX write `6e400002-...`, TX notify `6e400003-...`). **Pico W** also supports **Bluetooth Classic SPP (RFCOMM)** as `MCU-FPGA-Lab SPP`. On regular Pico, Bluetooth inputs stay low and transmit does nothing.
+
+```verilog
+// @ble_present ble_ok
+// @ble_connected ble_conn
+// @ble_rx ble_in
+// @ble_tx ble_out
+module ble_demo(input ble_ok, input ble_conn, input ble_in, output ble_out);
+  assign ble_out = ble_in & ble_conn;
+endmodule
+```
+
+On **Pico W**, use `@bt_present`, `@bt_connected`, `@bt_rx`, and `@bt_tx` for Bluetooth Classic SPP. Bluetooth starts on demand only when these directives are present in `project.v`.
+
 Build with Pico SDK 2.3.1, an Arm toolchain, CMake and Ninja. Initialize the
-SDK's tinyusb, cyw43-driver and lwip submodules. Set PICO_SDK_PATH and run
+SDK's tinyusb, cyw43-driver, lwip and btstack submodules. Set PICO_SDK_PATH and run
 ./scripts/build-pico-unified.sh. The UF2 and checksums go to release-firmware.
