@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101b24">
+  <title>MCU FPGA Lab — Firmware</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top"><a class="brand" href="/"><span class="logo">M</span> MCU FPGA Lab</a><a class="repo" href="https://github.com/jaicodeseverything/mcu-fpga-lab">GitHub ↗</a></header>
+  <main>
+    <section class="hero">
+      <div><p class="eyebrow"><span class="dot"></span> FIRMWARE LIBRARY</p>
+      <h1>MCU FPGA Lab</h1>
+      <p class="intro">Run small Verilog designs on your ESP32-S3. Choose a firmware build, download it and get started.</p>
+      <div class="tags"><span>ESP32-S3</span><span>Release v0.3.0</span><span>Stages 1–15</span></div></div>
+      <div class="chip" aria-hidden="true"><svg viewBox="0 0 220 170" fill="none"><g stroke="#43d5b0" stroke-width="2" opacity=".7">
+      <path d="M12 35h39m-39 20h39m-39 20h39m-39 20h39m-39 20h39m-39 20h39M169 35h39m-39 20h39m-39 20h39m-39 20h39m-39 20h39m-39 20h39M70 8v24m20-24v24m20-24v24m20-24v24m20-24v24M70 138v24m20-24v24m20-24v24m20-24v24m20-24v24"/>
+      </g><rect x="49" y="30" width="122" height="110" rx="10" fill="#172f38" stroke="#43d5b0" stroke-width="2"/>
+      <rect x="62" y="43" width="96" height="84" rx="5" stroke="#315963"/><path d="M70 88h18l9-24 15 43 12-30 8 11h19" stroke="#43d5b0" stroke-width="3" stroke-linejoin="round"/></svg></div>
+    </section>
+    <section class="panel">
+      <p class="eyebrow">01 / SELECT HARDWARE</p><h2>Download firmware</h2>
+      <p class="muted">Check the module marking or board documentation for its PSRAM type.</p>
+      <div class="choices" role="group" aria-label="PSRAM type">
+        <button class="choice active" data-variant="no-psram" aria-pressed="true"><strong>No PSRAM</strong><small>Internal RAM only</small></button>
+        <button class="choice" data-variant="octal-psram" aria-pressed="false"><strong>Octal PSRAM</strong><small>8-line external RAM</small></button>
+      </div>
+      <label for="image">Image type</label>
+      <select id="image"><option value="full">Full image · first installation</option><option value="app">App image · existing installation</option></select>
+      <div class="download"><div><strong id="filename"></strong><small id="size"></small></div><a id="download" class="button" download>Download .bin ↓</a></div>
+      <details><summary>SHA-256 checksum</summary><code id="hash"></code></details>
+    </section>
+    <section class="panel instructions"><p class="eyebrow">02 / INSTALL</p><h2>Flash your board</h2>
+      <p>Back up important board data first. A full image writes the bootloader, partition table and app. App images require the existing MCU FPGA Lab partition layout.</p>
+      <pre><code id="command"></code></pre><p class="muted">Replace the serial port with your board’s port. See the README in the repository for USB setup and examples.</p>
+    </section>
+    <section class="roadmap"><p class="eyebrow">ROADMAP</p><h2>More boards later</h2><p>Original ESP32, Raspberry Pi Pico, Pico W, Pico 2 and Pico 2 W are planned. ESP32-S3 is the only available target today.</p></section>
+  </main><footer>MCU FPGA Lab · Software simulation for learning</footer>
+  <script src="/manifest.js"></script><script src="/app.js"></script>
+</body>
+</html>

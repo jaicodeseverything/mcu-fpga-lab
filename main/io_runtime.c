@@ -84,7 +84,7 @@ static void output_values(const uint32_t *values) {
 }
 static void runner(void *arg) {
     (void)arg;
-    uint32_t in[VS_MAX_SIGNALS]={0}, state[VS_MAX_SIGNALS]={0}, val[VS_MAX_SIGNALS];
+    uint32_t in[VS_MAX_SIGNALS]={0}, state[VS_MAX_SIGNALS]={0}, val[VS_MAX_SIGNALS], prev[VS_MAX_SIGNALS]={0};
     int high=0;
     while(!io.stopping) {
         ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
@@ -95,9 +95,8 @@ static void runner(void *arg) {
             if(io.c->signals[m.signal].kind==1) in[m.signal]=gpio_get_level(m.pin);
         }
         if(io.clock>=0) in[io.clock]=high;
-        int rc=(high && io.clock>=0 && io.c->seq_count) ?
-            vs_step(io.c,in,state,val) : vs_eval_state(io.c,in,state,val);
-        if(!rc) output_values(val);
+        int rc=vs_event(io.c,in,prev,state,val);
+        if(!rc) {memcpy(prev,val,io.c->ns*sizeof(*prev)); output_values(val);}
         else {ESP_LOGE(TAG,"Runtime evaluation failed; stopping output updates");
             ulTaskNotifyTake(pdTRUE,portMAX_DELAY); break;}
     }

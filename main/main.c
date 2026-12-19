@@ -96,18 +96,66 @@ static void stage9_selftest(void)
     ESP_LOGI(tag,"Stage 9 self-test passed: 2 checks");
 }
 
+static void stage15_selftest(void)
+{
+    uint32_t in[VS_MAX_SIGNALS]={0}, state[VS_MAX_SIGNALS]={0};
+    uint32_t prev[VS_MAX_SIGNALS]={0}, out[VS_MAX_SIGNALS];
+    const char *hier="module top(input a, output y); inv u(.a(a),.y(y)); endmodule "
+                     "module inv(input a, output y); assign y=~a; endmodule";
+    if(vs_compile(&circuit,hier) || vs_eval(&circuit,in,out) || out[1]!=1) goto failed;
+    ESP_LOGI(tag,"Stage 11 self-test passed: module hierarchy");
+    if(vs_compile(&circuit,"module t(input [3:0] a, output [7:0] y); assign y=a*3; endmodule"))
+        goto failed;
+    in[0]=5;
+    if(vs_eval(&circuit,in,out) || out[1]!=15) goto failed;
+    ESP_LOGI(tag,"Stage 12 self-test passed: multiplication");
+    const char *ram="module r(input clk, input [1:0] a, input [7:0] d, output [7:0] q); "
+                    "reg [7:0] mem [0:3]; always @(posedge clk) mem[a]<=d; assign q=mem[a]; endmodule";
+    if(vs_compile(&circuit,ram)) goto failed;
+    memset(in,0,sizeof(in)); in[0]=1; in[1]=2; in[2]=0xa5;
+    if(vs_event(&circuit,in,prev,state,out) || out[3]!=0xa5) goto failed;
+    ESP_LOGI(tag,"Stage 13 self-test passed: RAM write and read");
+    const char *edges="module e(input a,b, output reg x,y); "
+                      "always @(posedge a) x<=1; always @(negedge b) y<=x; endmodule";
+    if(vs_compile(&circuit,edges)) goto failed;
+    memset(in,0,sizeof(in)); memset(state,0,sizeof(state)); memset(prev,0,sizeof(prev));
+    in[1]=1;
+    if(vs_event(&circuit,in,prev,state,out)) goto failed;
+    memcpy(prev,out,circuit.ns*sizeof(*prev)); in[0]=1; in[1]=0;
+    if(vs_event(&circuit,in,prev,state,out) || out[2]!=1 || out[3]!=0) goto failed;
+    ESP_LOGI(tag,"Stage 14 self-test passed: simultaneous clock edges");
+    if(!vs_compile(&circuit,"module bad(output y); assign y=missing; endmodule") ||
+       !strstr(circuit.error,"column")) goto failed;
+    ESP_LOGI(tag,"Stage 15 self-test passed: source diagnostics");
+    return;
+failed:
+    ESP_LOGE(tag,"Stage 11–15 self-test failed: %s",circuit.error);
+}
+
 static void simulate_clocked(vcd_writer *wave)
 {
-    uint32_t in[VS_MAX_SIGNALS]={0}, state[VS_MAX_SIGNALS]={0}, out[VS_MAX_SIGNALS];
+    uint32_t in[VS_MAX_SIGNALS]={0}, state[VS_MAX_SIGNALS]={0}, out[VS_MAX_SIGNALS], prev[VS_MAX_SIGNALS]={0};
+    int clk=circuit.clock;
+    if(clk<0) {
+        ESP_LOGW(tag,"No top-level clock input for automatic demonstration; use a testbench");
+        return;
+    }
     for(unsigned cycle=0;cycle<=16;cycle++) {
-        for(int i=0;i<circuit.ns;i++) if(circuit.signals[i].kind==1 && i!=circuit.clock) {
+        for(int i=0;i<circuit.ns;i++) if(circuit.signals[i].kind==1 && i!=clk) {
             int w=circuit.signals[i].width;
             uint32_t m=w==32 ? UINT32_MAX : ((UINT32_C(1)<<w)-1);
             in[i]=(cycle&1) ? m : 0;
         }
-        in[circuit.clock]=cycle!=0;
-        int err=cycle ? vs_step(&circuit,in,state,out) : vs_eval_state(&circuit,in,state,out);
+        in[clk]=0;
+        int err=vs_event(&circuit,in,prev,state,out);
         if(err) { ESP_LOGE(tag,"Clock evaluation failed"); return; }
+        memcpy(prev,out,circuit.ns*sizeof(*prev));
+        if(!err && cycle) {
+            in[clk]=1;
+            err=vs_event(&circuit,in,prev,state,out);
+        }
+        if(err) { ESP_LOGE(tag,"Clock evaluation failed"); return; }
+        memcpy(prev,out,circuit.ns*sizeof(*prev));
         vcd_sample(wave,cycle,out);
         printf("  cycle=%u ",cycle);
         for(int i=0;i<circuit.ns;i++) if(circuit.signals[i].kind==2)
@@ -140,8 +188,8 @@ static void simulate(void)
     }
     source[n]=0;
     char dut_name[VS_NAME];
-    size_t end=vs_module_end(source,dut_name);
-    if(!end) {ESP_LOGE(tag,"Cannot locate DUT module"); return;}
+    if(!vs_module_end(source,dut_name)) {ESP_LOGE(tag,"Cannot locate DUT module"); return;}
+    size_t end=vs_design_end(source);
     char saved=source[end]; source[end]=0;
     int compiled=vs_compile(&circuit,source);
     source[end]=saved;
@@ -239,6 +287,7 @@ void app_main(void)
     stage7_selftest();
     stage8_selftest();
     stage9_selftest();
+    stage15_selftest();
     simulate();
     ESP_ERROR_CHECK(tinyusb_msc_set_storage_mount_point(storage,TINYUSB_MSC_STORAGE_MOUNT_USB));
     tinyusb_config_t usb=TINYUSB_DEFAULT_CONFIG();

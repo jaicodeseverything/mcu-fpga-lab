@@ -85,3 +85,6 @@ Desktop.ini
 /.vscode/
 /tests/*.log
 /build-lab/
+/build-s3-*/
+/release-firmware/
+!website/firmware/*.bin

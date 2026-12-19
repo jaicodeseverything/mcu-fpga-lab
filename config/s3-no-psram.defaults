@@ -1,0 +1,2 @@
+# ESP32-S3 without external PSRAM
+# CONFIG_SPIRAM is not set

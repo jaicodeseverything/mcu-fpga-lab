@@ -20,6 +20,54 @@ This is a teaching prototype. It does not synthesize an FPGA bitstream or implem
 | 8 | Clocked and combinational if/else, case and begin/end blocks |
 | 9 | Single-instance testbenches with explicit delays and checks |
 | 10 | VCD waveform export to the USB drive |
+| 11 | Nested modules with named port connections |
+| 12 | Multiplication, division, remainder, shifts, exponentiation, logical and reduction operators, concatenation |
+| 13 | Register arrays with synchronous writes and asynchronous reads |
+| 14 | Multiple rising/falling edges, two-event sensitivity lists and bounded delta settling |
+| 15 | Line/column diagnostics, hierarchy context and named dependency errors |
+
+## ESP32-S3 firmware downloads
+
+The GitHub Releases page provides two builds. Choose the one matching the module's memory hardware.
+
+- **No PSRAM** works with ESP32-S3 boards without external PSRAM.
+- **Octal PSRAM** enables 8-line PSRAM at 80 MHz. It requires an octal-PSRAM module. Quad PSRAM is not supported by this build.
+
+Both use a 4 MiB flash layout with a 2 MiB app partition and 1 MiB USB storage. Larger flash chips can use this layout when compatible with DIO flash mode. Confirm the module and flash specifications before flashing.
+
+Each variant has a **full** image for a first installation and an **app** image for updates to an existing MCU FPGA Lab installation with the same partition table. Full flashing writes the bootloader, partition table and app. Back up important board data first. An app-only update preserves the storage partition when the existing layout matches.
+
+With esptool installed, replace the port and file name as needed.
+
+```bash
+# First installation, offset 0x0
+python -m esptool --chip esp32s3 -p /dev/ttyACM0 write-flash 0x0 MCU-FPGA-Lab-ESP32-S3-no-psram-full.bin
+
+# App-only update, offset 0x10000
+python -m esptool --chip esp32s3 -p /dev/ttyACM0 write-flash 0x10000 MCU-FPGA-Lab-ESP32-S3-no-psram-app.bin
+```
+
+Use the corresponding octal-psram filename for an octal module. Check SHA256SUMS.txt from the release before flashing. Native USB and UART wiring vary by board. The Octal build has been compiled and its configuration checked, and physical boot on an octal module remains unverified.
+
+Rebuild both variants with `./scripts/build-s3-variants.sh`. Images and checksums are written to `release-firmware/`.
+
+## Hierarchy, operators, memory and events
+
+The first module is the top. Define helper modules anywhere after it and connect instances using named ports, for example `adder u(.a(a), .b(b), .sum(y));`. See `examples/hierarchy.v`. Up to 24 definitions and eight levels of hierarchy are supported within the signal and expression limits.
+
+See `examples/operators.v` for arithmetic, shifts, concatenation and reduction. Values are unsigned and at most 32 bits. Division or remainder by zero and out-of-range dynamic selects return zero in this two-state simulator. Signed arithmetic and X/Z remain unsupported.
+
+Declare memory as `reg [7:0] mem [0:7];`. Read with `mem[addr]` and write with `mem[addr] <= data` inside a clocked block. Arrays hold up to 32 words and share the 64-signal budget. Words start at zero. See `examples/ram.v` and `examples/ram_testbench.v`.
+
+Clocked blocks can use separate scalar edges, falling edges or a two-edge sensitivity list such as `@(posedge clk or negedge rst_n)`. All triggered registers read the same pre-update state. Derived clock edges settle for up to 32 deltas. The testbench processes one initial block with explicit delays and settles pending edges when it yields. General concurrent processes, arbitrary delays inside design blocks and full Verilog event-region scheduling remain unsupported. See `examples/events.v`.
+
+Automatic demonstration runs use one top-level clock input. Use a testbench to drive multiple clocks deterministically. Physical IO supports one software `@clock` directive and mapped GPIO inputs.
+
+## Download website
+
+The static site lives in `website/` and serves firmware directly from Vercel. The repository can be connected to Vercel for automatic deployments on pushes to the production branch. The `vercel.json` file selects the website output directory.
+
+After building new firmware, run `python3 scripts/sync-website-firmware.py` to update the downloadable files and checksums. Commit those files and update the release label in `website/index.html` for a new release. Firmware files in the deployed website are publicly downloadable. The GitHub source repository can remain private.
 
 ## Build and test
 
@@ -57,7 +105,7 @@ module counter(input clk, output reg [3:0] q);
 endmodule
 ```
 
-The simulator starts registers at zero and prints cycle 0 through 16. All clocked blocks must use the same scalar input clock. Other inputs alternate between zero and all ones in the demonstration run. For combinational designs, all combinations are printed for up to eight input bits. Larger designs use eight deterministic samples.
+The simulator starts registers at zero and prints cycle 0 through 16. For automatic demonstrations, the first top-level clock input is driven. Other inputs alternate between zero and all ones in the demonstration run. For combinational designs, all combinations are printed for up to eight input bits. Larger designs use eight deterministic samples.
 
 ## Stage 8 behavioral blocks
 
@@ -65,7 +113,7 @@ See `examples/enabled_counter.v` for a synchronous reset and enable, and `exampl
 
 Clocked blocks support nonblocking assignments (`<=`), nested `if/else`, `case` with numeric labels and an optional final `default`, and `begin/end`. Registers hold their previous value when no branch assigns them. Each register may be driven by only one block.
 
-Combinational `always @(*)` and `always @*` blocks use blocking assignments (`=`). Give each combinational register an unconditional default assignment before conditional assignments. The parser rejects potentially incomplete assignments to avoid modeling latches. Case wildcard matching, blocking assignments in clocked blocks, asynchronous resets and arbitrary sensitivity lists are unsupported.
+Combinational `always @(*)` and `always @*` blocks use blocking assignments (`=`). Give each combinational register an unconditional default assignment before conditional assignments. The parser rejects potentially incomplete assignments to avoid modeling latches. Case wildcard matching, blocking assignments in clocked blocks and arbitrary sensitivity lists are unsupported. Two-edge asynchronous reset sensitivity lists are supported.
 
 ## Testbenches and waveforms
 
@@ -110,7 +158,7 @@ The directive maps an unsigned output of 1–16 bits to one LEDC channel. Its fi
 
 Supported constructs include `input`, `output`, `wire`, `reg`, `assign`, `always @(posedge clk)`, nonblocking register assignments, unsigned `[N:0]` declarations, constant bit/part selects, bitwise operations, `!`, `+`, `-`, comparisons and `?:`. Registers initialize to zero in the simulator.
 
-Signed arithmetic, concatenation, arbitrary ranges, multiplication, delays, X/Z values, hierarchy, multiple clocks, falling edges and general testbenches remain unsupported. Timing is not cycle-accurate to a physical FPGA.
+Signed arithmetic, arbitrary packed ranges, X/Z values, positional module connections and general concurrent testbenches remain unsupported. Timing is not cycle-accurate to a physical FPGA.
 
 ## Layout
 
