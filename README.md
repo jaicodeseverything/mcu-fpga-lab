@@ -1,0 +1,103 @@
+# ESP FPGA Emulator
+
+An ESP32-S3 project for experimenting with a small Verilog interpreter. Edit a source file on a USB drive, run it in software, and inspect results over UART. Optional directives map signals to physical GPIO and an LEDC PWM channel.
+
+This is a teaching prototype. It does not synthesize an FPGA bitstream or implement the full Verilog language.
+
+## Features
+
+| Stage | Status |
+|---|---|
+| 1 | USB mass storage with editable `project.v` |
+| 2 | Run after safe eject or at boot; reset to re-expose storage |
+| 3 | Read source into RAM, up to 16 KiB |
+| 4 | Parse one module with inputs, outputs, wires and continuous assignments |
+| 5 | Bitwise logic and logical negation |
+| 6 | Unsigned buses up to 32 bits, addition, subtraction, comparisons, muxes and selects |
+| 7 | One rising-edge clock, registers and simultaneous nonblocking updates; optional GPIO and PWM |
+| 8 | General behavioral statements and conditionals planned |
+| 9 | Testbenches planned |
+| 10 | VCD waveform export planned |
+
+## Build and test
+
+Use ESP-IDF 6.1.1 with the ESP32-S3 toolchain. Activate its environment, then run
+
+```bash
+idf.py -B build-emulator build
+./scripts/test-host.sh
+./scripts/run-qemu.sh
+```
+
+The host tests use a C compiler with address and undefined-behavior sanitizers. The QEMU script expects Espressif's ESP32-S3 QEMU under `~/.espressif/tools` as installed on the development machine. Adapt its path for other installations. QEMU checks boot and simulator self-tests. USB enumeration, GPIO and PWM require a real board.
+
+## Install and edit
+
+The first full installation needs the bootloader, partition table and app from the build directory. Back up existing firmware and files first. The partition table reserves 1 MiB for FAT storage. The initial boot may format this partition. The build uses a conservative 4 MiB flash image configuration.
+
+For an app-only update on a board already running this project's partition layout,
+
+```bash
+idf.py -B build-emulator -p /dev/ttyACM0 app-flash
+```
+
+Check the serial port name before flashing. Use the UART connector for logs at 115200 baud and the native USB OTG connector for the drive. The latter must be wired to S3 GPIO19/20.
+
+Open `project.v` on the drive, edit, save and safely eject. The firmware attempts to run the file when storage returns to the application. Reset to expose the drive again. Boot-time execution has been verified; eject-triggered execution needs a live UART check. Keep a local copy of important files.
+
+## Example counter
+
+```verilog
+module counter(input clk, output reg [3:0] q);
+    always @(posedge clk) begin
+        q <= q + 4'd1;
+    end
+endmodule
+```
+
+The simulator starts registers at zero and prints cycle 0 through 16. All clocked blocks must use the same scalar input clock. Other inputs alternate between zero and all ones in the demonstration run. For combinational designs, all combinations are printed for up to eight input bits. Larger designs use eight deterministic samples.
+
+## Physical GPIO and clock
+
+Physical outputs are **off by default**. Add explicit comments to `project.v` to opt in. Verify your board schematic and connected circuitry before choosing a pin. The examples use GPIO4 only as a placeholder.
+
+```verilog
+// @clock clk 10
+// @gpio led 4
+module blink(input clk, output led);
+    reg [3:0] count;
+    always @(posedge clk) begin
+        count <= count + 4'd1;
+    end
+    assign led = count[3];
+endmodule
+```
+
+`@clock clk 10` generates a 10 Hz software clock on the named scalar input. `@gpio led 4` connects a scalar output to GPIO4. The same directive can map a scalar input to an input pin. Supported pins are GPIO4–18, with at most 12 mappings. Some boards use these pins for built-in peripherals. Do not connect 5 V to an ESP32 GPIO.
+
+A software clock is approximate and subject to task scheduling. It supports 1–100 Hz. To output it directly, assign the clock input to a scalar output and map that output with `@gpio`.
+
+## Hardware PWM
+
+```verilog
+// @pwm duty 4 1000
+module pwm_demo(output [7:0] duty);
+    assign duty = 8'd128;
+endmodule
+```
+
+The directive maps an unsigned output of 1–16 bits to one LEDC channel. Its final argument is the carrier frequency in Hz, from 100 to 20,000. The value is scaled to the 8-bit LEDC duty setting. The example is approximately 50% duty at 1 kHz. Duty updates follow the software runner rate. Verify wiring before enabling the output.
+
+## Language limits
+
+Supported constructs include `input`, `output`, `wire`, `reg`, `assign`, `always @(posedge clk)`, nonblocking register assignments, unsigned `[N:0]` declarations, constant bit/part selects, bitwise operations, `!`, `+`, `-`, comparisons and `?:`. Registers initialize to zero in the simulator.
+
+Signed arithmetic, concatenation, arbitrary ranges, multiplication, delays, X/Z values, hierarchy, multiple clocks, falling edges, conditional statements and general testbenches remain unsupported. Timing is not cycle-accurate to a physical FPGA.
+
+## Layout
+
+- `main/vsim.c` and `main/vsim.h` implement parsing and simulation.
+- `main/io_runtime.c` handles opt-in GPIO, the software clock and LEDC PWM.
+- `main/main.c` handles USB storage, boot self-tests and serial output.
+- `examples/` contains sample projects.
+- `tests/` and `scripts/` contain host tests and QEMU helpers.
