@@ -1,0 +1,54 @@
+#include "../main/vsim.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+static vs_circuit c;
+static void valid(const char *s) {
+    if(vs_compile(&c,s)) { fprintf(stderr,"%s\n",c.error); assert(0); }
+}
+static void invalid(const char *s) { assert(vs_compile(&c,s)!=0); }
+int main(void) {
+    valid("module test(input a, input b, output y); assign y=a & b; endmodule");
+    for(int a=0;a<2;a++) for(int b=0;b<2;b++) {
+        uint32_t in[64]={a,b}, out[64];
+        assert(!vs_eval(&c,in,out)); assert(out[2]==(uint32_t)(a&b));
+    }
+    valid("// hi\nmodule t(a,b,y); input a,b; output y; wire w; assign y=~w; assign w=a ^ b; endmodule");
+    uint32_t in[64]={1,0}, out[64];
+    assert(!vs_eval(&c,in,out)); assert(out[2]==0);
+    valid("module t(input a, output y); assign y=(a | 1'b0) ^ 1'b1; endmodule");
+    assert(!vs_eval(&c,in,out)); assert(out[1]==0);
+    invalid("module t(input a, output y); assign y=missing; endmodule");
+    invalid("module t(output y); assign y=~y; endmodule");
+    invalid("module t(output y); assign y=0; assign y=1; endmodule");
+    invalid("module t(output y); endmodule");
+    invalid("module t(input a, output y); always y=a; endmodule");
+    invalid("module t(); /* unterminated");
+    invalid("module t(); endmodule module s(); endmodule");
+    valid("module adder(input [7:0] a, input [7:0] b, output [8:0] sum); assign sum=a+b; endmodule");
+    in[0]=255; in[1]=1;
+    assert(!vs_eval(&c,in,out)); assert(out[2]==256);
+    valid("module m(input [3:0] a,b, input sel, output [3:0] y, output eq); assign y=sel ? a : b; assign eq=a==b; endmodule");
+    in[0]=7; in[1]=3; in[2]=1;
+    assert(!vs_eval(&c,in,out)); assert(out[3]==7 && out[4]==0);
+    in[2]=0; assert(!vs_eval(&c,in,out)); assert(out[3]==3);
+    valid("module t(input [7:0] a, output [3:0] y, output lt); assign y=a[7:4]; assign lt=a<8'h80; endmodule");
+    in[0]=0xAB; assert(!vs_eval(&c,in,out)); assert(out[1]==10 && out[2]==0);
+    valid("module t(input [3:0] a, output [4:0] y); assign y=a-4'd1; endmodule");
+    in[0]=0; assert(!vs_eval(&c,in,out)); assert(out[1]==31);
+    valid("module t(input [31:0] a, output [31:0] y); assign y=~a; endmodule");
+    in[0]=0; assert(!vs_eval(&c,in,out)); assert(out[1]==UINT32_MAX);
+    invalid("module t(input [32:0] a, output y); assign y=a; endmodule");
+    invalid("module t(input [3:0] a, output y); assign y=a[4]; endmodule");
+    valid("module ctr(input clk, output reg [3:0] q); always @(posedge clk) begin q <= q + 4'd1; end endmodule");
+    uint32_t state[64]={0};
+    in[0]=1;
+    for(unsigned i=1;i<=20;i++) { assert(!vs_step(&c,in,state,out)); assert(out[1]==(i&15)); }
+    valid("module swap(clk,a,b); input clk; output a,b; reg a,b; always @(posedge clk) begin a<=b; b<=a; end endmodule");
+    memset(state,0,sizeof(state)); state[1]=1;
+    assert(!vs_step(&c,in,state,out)); assert(out[1]==0 && out[2]==1);
+    invalid("module t(input clk, output reg q); always @(negedge clk) q<=1; endmodule");
+    invalid("module t(input clk, output reg q); always @(posedge clk) if (clk) q<=1; endmodule");
+    invalid("module t(input clk, output q); always @(posedge clk) q<=1; endmodule");
+    puts("All simulator tests passed");
+}

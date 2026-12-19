@@ -1,0 +1,303 @@
+#include "vsim.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+
+enum { IN=1, OUT, WIRE };
+enum { REF=1, LIT, INV, LNOT, AND, XOR, OR, ADD, SUB, EQ, NE, LT, GT, LE, GE, MUX, SLICE };
+typedef struct { vs_circuit *c; const char *p; char tok[VS_NAME]; int line, bad; } parser;
+static uint32_t mask(int w) { return w>=32?UINT32_MAX:((UINT32_C(1)<<w)-1); }
+static void fail(parser *p,const char *msg) {
+    if(!p->bad) snprintf(p->c->error,sizeof(p->c->error),"Line %d: %s (near '%s')",p->line,msg,p->tok);
+    p->bad=1;
+}
+static void next(parser *p) {
+    const char *s=p->p;
+    for(;;) {
+        while(isspace((unsigned char)*s)) {if(*s=='\n') p->line++; s++;}
+        if(s[0]=='/' && s[1]=='/') {while(*s && *s!='\n') s++; continue;}
+        if(s[0]=='/' && s[1]=='*') {
+            s+=2; while(*s && !(s[0]=='*' && s[1]=='/')) {if(*s=='\n') p->line++; s++;}
+            if(!*s) {p->p=s; strcpy(p->tok,"EOF"); fail(p,"Unclosed comment"); return;}
+            s+=2; continue;
+        }
+        break;
+    }
+    const char *start=s;
+    if(isalpha((unsigned char)*s)||*s=='_') {
+        do {s++;} while(isalnum((unsigned char)*s)||*s=='_'||*s=='$');
+    } else if(isdigit((unsigned char)*s)) {
+        while(isalnum((unsigned char)*s)||*s=='_'||*s=='\'') s++;
+    } else if(*s) {
+        if((s[0]=='='||s[0]=='!'||s[0]=='<'||s[0]=='>') && s[1]=='=') s+=2;
+        else s++;
+    }
+    size_t n=(size_t)(s-start);
+    if(n>=sizeof(p->tok)) {n=sizeof(p->tok)-1; memcpy(p->tok,start,n); p->tok[n]=0; fail(p,"Token too long");}
+    else {memcpy(p->tok,start,n); p->tok[n]=0;}
+    p->p=s;
+}
+static int is(parser *p,const char *s) {return !strcmp(p->tok,s);}
+static int take(parser *p,const char *s) {if(!is(p,s)) return 0; next(p); return 1;}
+static void need(parser *p,const char *s) {if(!take(p,s)) fail(p,s);}
+static int ident(parser *p) {return isalpha((unsigned char)p->tok[0])||p->tok[0]=='_';}
+static int find(parser *p,const char *s) {
+    for(int i=0;i<p->c->ns;i++) if(!strcmp(p->c->signals[i].name,s)) return i;
+    return -1;
+}
+static int decimal(parser *p) {
+    unsigned long v=0;
+    if(!p->tok[0]) {fail(p,"Expected decimal number"); return 0;}
+    for(const char *s=p->tok;*s;s++) {
+        if(!isdigit((unsigned char)*s) || v>1000) {fail(p,"Invalid decimal number"); return 0;}
+        v=v*10+(*s-'0');
+    }
+    next(p); return (int)v;
+}
+static int range(parser *p) {
+    if(!take(p,"[")) return 1;
+    int hi=decimal(p); need(p,":"); int lo=decimal(p); need(p,"]");
+    if(lo!=0 || hi<0 || hi>=32) {fail(p,"Use [N:0] with N at most 31"); return 1;}
+    return hi+1;
+}
+static void declare(parser *p,int kind,int width,int is_reg) {
+    if(!ident(p)) {fail(p,"Expected signal name"); return;}
+    int i=find(p,p->tok);
+    if(i>=0) {
+        if(p->c->signals[i].kind) {
+            if(is_reg && kind==WIRE && p->c->signals[i].kind==OUT &&
+               !p->c->signals[i].is_reg && p->c->signals[i].width==width) {
+                p->c->signals[i].is_reg=1; next(p); return;
+            }
+            fail(p,"Duplicate declaration"); return;
+        }
+        p->c->signals[i].kind=kind; p->c->signals[i].width=width; p->c->signals[i].is_reg=is_reg;
+    } else {
+        if(p->c->ns>=VS_MAX_SIGNALS) {fail(p,"Too many signals"); return;}
+        i=p->c->ns++;
+        strcpy(p->c->signals[i].name,p->tok);
+        p->c->signals[i].kind=kind; p->c->signals[i].width=width; p->c->signals[i].root=-1; p->c->signals[i].is_reg=is_reg;
+    }
+    next(p);
+}
+static int addnode(parser *p,int op,int a,int b,int c,int w,uint32_t v) {
+    if(p->c->nn>=VS_MAX_NODES) {fail(p,"Expression too large"); return -1;}
+    int n=p->c->nn++; p->c->nodes[n]=(vs_node){op,a,b,c,w,v}; return n;
+}
+static int width(parser *p,int n) {return n<0?1:p->c->nodes[n].width;}
+static int maxw(int a,int b) {return a>b?a:b;}
+static int literal(parser *p) {
+    char buf[VS_NAME]; strcpy(buf,p->tok);
+    char *quote=strchr(buf,'\''); int w=32, base=10; char *digits=buf;
+    if(quote) {
+        *quote=0; char *end=NULL; unsigned long z=strtoul(buf,&end,10);
+        if(!*buf || *end || z<1 || z>32) {fail(p,"Invalid literal width"); return -1;}
+        w=(int)z; char ch=tolower((unsigned char)quote[1]);
+        base=ch=='b'?2:ch=='h'?16:ch=='d'?10:0; digits=quote+2;
+        if(!base) {fail(p,"Use binary, decimal or hex literal"); return -1;}
+    }
+    char cleaned[VS_NAME]; int k=0;
+    for(char *s=digits;*s;s++) if(*s!='_') cleaned[k++]=*s;
+    cleaned[k]=0;
+    errno=0; char *end=NULL; unsigned long long v=strtoull(cleaned,&end,base);
+    if(!k || *end || errno || v>UINT32_MAX) {fail(p,"Invalid or unsupported literal"); return -1;}
+    next(p); return addnode(p,LIT,0,0,0,w,(uint32_t)v&mask(w));
+}
+static int expr(parser *p,int min,int depth);
+static int atom(parser *p,int depth) {
+    if(depth>32) {fail(p,"Expression nested too deeply"); return -1;}
+    if(is(p,"~")||is(p,"!")) {
+        int op=is(p,"~")?INV:LNOT; next(p);
+        int a=atom(p,depth+1); return addnode(p,op,a,0,0,op==LNOT?1:width(p,a),0);
+    }
+    if(take(p,"(")) {int a=expr(p,1,depth+1); need(p,")"); return a;}
+    if(isdigit((unsigned char)p->tok[0])) return literal(p);
+    if(ident(p)) {
+        int i=find(p,p->tok);
+        if(i<0 || !p->c->signals[i].kind) {fail(p,"Unknown signal"); return -1;}
+        int w=p->c->signals[i].width; next(p);
+        int n=addnode(p,REF,i,0,0,w,0);
+        if(take(p,"[")) {
+            int hi=decimal(p), lo=hi;
+            if(take(p,":")) lo=decimal(p);
+            need(p,"]");
+            if(lo<0 || hi<lo || hi>=w) {fail(p,"Invalid bit select"); return -1;}
+            n=addnode(p,SLICE,n,lo,0,hi-lo+1,0);
+        }
+        return n;
+    }
+    fail(p,"Expected expression"); return -1;
+}
+static int operator(parser *p,int *op) {
+    const char *names[]={"|","^","&","==","!=","<",">","<=",">=","+","-"};
+    int ops[]={OR,XOR,AND,EQ,NE,LT,GT,LE,GE,ADD,SUB};
+    int prec[]={2,3,4,5,5,6,6,6,6,7,7};
+    for(int i=0;i<11;i++) if(is(p,names[i])) {*op=ops[i]; return prec[i];}
+    return 0;
+}
+static int expr(parser *p,int min,int depth) {
+    if(depth>32) {fail(p,"Expression nested too deeply"); return -1;}
+    int a=atom(p,depth);
+    while(!p->bad) {
+        int op=0, pr=operator(p,&op);
+        if(pr<min) break;
+        next(p); int b=expr(p,pr+1,depth+1);
+        int w=(op>=EQ && op<=GE)?1:maxw(width(p,a),width(p,b));
+        a=addnode(p,op,a,b,0,w,0);
+    }
+    if(min==1 && !p->bad && take(p,"?")) {
+        int b=expr(p,1,depth+1); need(p,":"); int c=expr(p,1,depth+1);
+        a=addnode(p,MUX,a,b,c,maxw(width(p,b),width(p,c)),0);
+    }
+    return a;
+}
+int vs_compile(vs_circuit *c,const char *source) {
+    memset(c,0,sizeof(*c)); c->clock=-1; parser p={.c=c,.p=source,.line=1}; next(&p);
+    need(&p,"module");
+    if(!ident(&p)) fail(&p,"Expected module name"); else next(&p);
+    if(take(&p,"(")) {
+        int kind=0,w=1,reg=0;
+        while(!p.bad && !is(&p,")")) {
+            if(is(&p,"input")||is(&p,"output")) {
+                kind=is(&p,"input")?IN:OUT; next(&p);
+                reg=0;
+                if(is(&p,"wire") || is(&p,"reg")) {reg=is(&p,"reg"); next(&p);}
+                w=range(&p);
+            }
+            declare(&p,kind,w,reg);
+            if(!take(&p,",")) break;
+        }
+        need(&p,")");
+    }
+    need(&p,";");
+    while(!p.bad && !is(&p,"endmodule") && p.tok[0]) {
+        int kind=0;
+        int reg=0;
+        if(is(&p,"input")||is(&p,"output")||is(&p,"wire")||is(&p,"reg")) {
+            reg=is(&p,"reg"); kind=is(&p,"input")?IN:is(&p,"output")?OUT:WIRE; next(&p);
+        }
+        if(kind) {
+            if(is(&p,"wire") || is(&p,"reg")) {reg=is(&p,"reg"); next(&p);}
+            int w=range(&p);
+            do {declare(&p,kind,w,reg);} while(!p.bad && take(&p,","));
+            need(&p,";");
+        } else if(take(&p,"assign")) {
+            int i=find(&p,p.tok);
+            if(i<0 || c->signals[i].kind==IN || c->signals[i].is_reg || !c->signals[i].kind || c->signals[i].root>=0) {
+                fail(&p,"Invalid or multiply driven assignment"); break;
+            }
+            next(&p); need(&p,"="); int root=expr(&p,1,0);
+            if(!p.bad) c->signals[i].root=root;
+            need(&p,";");
+        } else if(take(&p,"always")) {
+            need(&p,"@"); need(&p,"("); need(&p,"posedge");
+            int clk=find(&p,p.tok);
+            if(clk<0 || c->signals[clk].kind!=IN || c->signals[clk].width!=1) {
+                fail(&p,"Clock must be a scalar input"); break;
+            }
+            if(c->clock>=0 && c->clock!=clk) {fail(&p,"Only one clock supported"); break;}
+            c->clock=clk; next(&p); need(&p,")");
+            int block=take(&p,"begin"), statements=0;
+            do {
+                int i=find(&p,p.tok);
+                if(i<0 || !c->signals[i].is_reg || c->signals[i].kind==IN || c->signals[i].root>=0) {
+                    fail(&p,"Expected an undriven reg"); break;
+                }
+                next(&p); need(&p,"<="); int root=expr(&p,1,0);
+                if(!p.bad) {c->signals[i].root=root; c->signals[i].sequential=1; c->seq_count++;}
+                need(&p,";"); statements++;
+            } while(block && !p.bad && !is(&p,"end") && p.tok[0]);
+            if(block) need(&p,"end");
+            if(!statements) fail(&p,"Empty clocked block");
+        } else fail(&p,"Unsupported statement");
+    }
+    need(&p,"endmodule");
+    if(p.tok[0]) fail(&p,"Only one module is supported");
+    for(int i=0;i<c->ns && !p.bad;i++)
+        if(!c->signals[i].kind || (c->signals[i].kind!=IN && c->signals[i].root<0)) fail(&p,"Undeclared or undriven signal");
+    uint32_t in[VS_MAX_SIGNALS]={0}, out[VS_MAX_SIGNALS];
+    if(!p.bad && vs_eval(c,in,out)) fail(&p,"Cycle or expression too complex");
+    if(!p.bad && c->seq_count) {
+        uint32_t state[VS_MAX_SIGNALS]={0};
+        if(vs_step(c,in,state,out)) fail(&p,"Invalid clocked expression");
+    }
+    return p.bad?-1:0;
+}
+// Propagate the assignment width through arithmetic and bitwise expressions.
+static int eval(const vs_circuit *c,int n,const uint32_t *v,int context,int depth,uint32_t *result) {
+    if(n<0 || n>=c->nn || depth>64) return -1;
+    vs_node t=c->nodes[n]; int w=maxw(t.width,context); uint32_t a=0,b=0,d=0;
+    if(t.op==REF) {*result=v[t.a]&mask(w); return 0;}
+    if(t.op==LIT) {*result=t.value&mask(w); return 0;}
+    if(t.op==SLICE) {
+        if(eval(c,t.a,v,0,depth+1,&a)) return -1;
+        *result=(a>>t.b)&mask(t.width); return 0;
+    }
+    if(t.op==MUX) {
+        if(eval(c,t.a,v,0,depth+1,&a) || eval(c,t.b,v,w,depth+1,&b) || eval(c,t.c,v,w,depth+1,&d)) return -1;
+        *result=(a?b:d)&mask(w); return 0;
+    }
+    if(t.op==LNOT) {
+        if(eval(c,t.a,v,0,depth+1,&a)) return -1;
+        *result=!a; return 0;
+    }
+    if(t.op>=EQ && t.op<=GE) {
+        int ow=maxw(c->nodes[t.a].width,c->nodes[t.b].width);
+        if(eval(c,t.a,v,ow,depth+1,&a) || eval(c,t.b,v,ow,depth+1,&b)) return -1;
+        *result=t.op==EQ?a==b:t.op==NE?a!=b:t.op==LT?a<b:t.op==GT?a>b:t.op==LE?a<=b:a>=b;
+        return 0;
+    }
+    if(eval(c,t.a,v,w,depth+1,&a)) return -1;
+    if(t.op==INV) {*result=(~a)&mask(w); return 0;}
+    if(eval(c,t.b,v,w,depth+1,&b)) return -1;
+    uint32_t r=t.op==AND?(a&b):t.op==XOR?(a^b):t.op==OR?(a|b):t.op==ADD?(a+b):(a-b);
+    *result=r&mask(w); return 0;
+}
+static int ready(const vs_circuit *c,int n,const uint8_t *done,int depth) {
+    if(n<0 || n>=c->nn || depth>64) return 0;
+    vs_node t=c->nodes[n];
+    if(t.op==REF) return done[t.a];
+    if(t.op==LIT) return 1;
+    if(!ready(c,t.a,done,depth+1)) return 0;
+    if(t.op==INV || t.op==LNOT || t.op==SLICE) return 1;
+    if(!ready(c,t.b,done,depth+1)) return 0;
+    return t.op!=MUX || ready(c,t.c,done,depth+1);
+}
+int vs_eval_state(const vs_circuit *c,const uint32_t *inputs,const uint32_t *state,uint32_t *values) {
+    uint8_t done[VS_MAX_SIGNALS]={0};
+    for(int i=0;i<c->ns;i++) {
+        if(c->signals[i].kind==IN) {
+            done[i]=1; values[i]=inputs[i]&mask(c->signals[i].width);
+        } else if(c->signals[i].sequential) {
+            done[i]=1; values[i]=(state?state[i]:0)&mask(c->signals[i].width);
+        }
+    }
+    for(int pass=0;pass<c->ns;pass++) {
+        int pending=0, progress=0;
+        for(int i=0;i<c->ns;i++) if(!done[i]) {
+            int root=c->signals[i].root; uint32_t value;
+            if(ready(c,root,done,0) && !eval(c,root,values,c->signals[i].width,0,&value)) {
+                values[i]=value&mask(c->signals[i].width); done[i]=1; progress++;
+            } else pending++;
+        }
+        if(!pending) return 0;
+        if(!progress) return -1;
+    }
+    return -1;
+}
+int vs_eval(const vs_circuit *c,const uint32_t *inputs,uint32_t *values) {
+    return vs_eval_state(c,inputs,NULL,values);
+}
+int vs_step(const vs_circuit *c,const uint32_t *inputs,uint32_t *state,uint32_t *values) {
+    if(vs_eval_state(c,inputs,state,values)) return -1;
+    uint32_t next_state[VS_MAX_SIGNALS];
+    for(int i=0;i<c->ns;i++) if(c->signals[i].sequential) {
+        uint32_t v;
+        if(eval(c,c->signals[i].root,values,c->signals[i].width,0,&v)) return -1;
+        next_state[i]=v&mask(c->signals[i].width);
+    }
+    for(int i=0;i<c->ns;i++) if(c->signals[i].sequential) state[i]=next_state[i];
+    return vs_eval_state(c,inputs,state,values);
+}

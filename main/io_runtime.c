@@ -1,0 +1,158 @@
+#include "io_runtime.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <ctype.h>
+#include "driver/gpio.h"
+#include "driver/ledc.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+
+#define MAX_MAP 12
+typedef struct {int signal, pin, pwm_hz;} mapping;
+static struct {
+    const vs_circuit *c;
+    mapping map[MAX_MAP];
+    int count, clock, hz, pwm_index, configured;
+    TaskHandle_t task;
+    esp_timer_handle_t timer;
+    SemaphoreHandle_t stopped;
+    volatile bool stopping;
+} io;
+static const char *TAG="fpga_io";
+
+static int signal_id(const vs_circuit *c,const char *name) {
+    for(int i=0;i<c->ns;i++) if(!strcmp(name,c->signals[i].name)) return i;
+    return -1;
+}
+// Restrict to a conservative set of S3 pins. Board-specific connections still require review.
+static int allowed_pin(int pin) {return pin>=4 && pin<=18;}
+static int parse(const vs_circuit *c,const char *src) {
+    io.clock=-1; io.hz=10; io.pwm_index=-1;
+    while(*src) {
+        const char *end=strchr(src,'\n'); if(!end) end=src+strlen(src);
+        const char *p=src; while(p<end && isspace((unsigned char)*p)) p++;
+        if(end-p>=4 && p[0]=='/' && p[1]=='/') {
+            p+=2; while(p<end && isspace((unsigned char)*p)) p++;
+            if(p<end && *p=='@') {
+                char line[128], cmd[16], name[32], extra; int pin=0,hz=0;
+                size_t n=(size_t)(end-p);
+                if(n>=sizeof(line)) return -1;
+                memcpy(line,p,n); line[n]=0;
+                int fields=sscanf(line,"%15s %31s %d %d %c",cmd,name,&pin,&hz,&extra);
+                int id=fields>=2?signal_id(c,name):-1;
+                if(id<0) return -1;
+                if(!strcmp(cmd,"@clock")) {
+                    if(fields!=3 || io.clock>=0 || c->signals[id].kind!=1 ||
+                       c->signals[id].width!=1 || pin<1 || pin>100) return -1;
+                    io.clock=id; io.hz=pin;
+                } else if(!strcmp(cmd,"@gpio") || !strcmp(cmd,"@pwm")) {
+                    int pwm=!strcmp(cmd,"@pwm");
+                    if(fields!=(pwm?4:3) || !allowed_pin(pin) || io.count==MAX_MAP) return -1;
+                    if(pwm) {
+                        if(io.pwm_index>=0 || c->signals[id].kind!=2 || c->signals[id].width>16 ||
+                           hz<100 || hz>20000) return -1;
+                        io.pwm_index=io.count;
+                    } else if(c->signals[id].width!=1 ||
+                              (c->signals[id].kind!=1 && c->signals[id].kind!=2)) return -1;
+                    for(int j=0;j<io.count;j++) if(io.map[j].pin==pin || io.map[j].signal==id) return -1;
+                    io.map[io.count++]=(mapping){id,pin,pwm?hz:0};
+                } else return -1;
+            }
+        }
+        src=*end?end+1:end;
+    }
+    if(c->seq_count && io.clock>=0 && c->clock!=io.clock) return -1;
+    for(int j=0;j<io.count;j++) if(io.map[j].signal==io.clock) return -1;
+    return 0;
+}
+static void timer_tick(void *arg) {(void)arg; if(io.task) xTaskNotifyGive(io.task);}
+static void output_values(const uint32_t *values) {
+    for(int j=0;j<io.count;j++) {
+        mapping m=io.map[j]; if(io.c->signals[m.signal].kind!=2) continue;
+        if(m.pwm_hz) {
+            unsigned w=io.c->signals[m.signal].width;
+            uint32_t max=(UINT32_C(1)<<w)-1;
+            uint32_t duty=(uint32_t)(((uint64_t)values[m.signal]*255)/max);
+            ledc_set_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0,duty);
+            ledc_update_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0);
+        } else gpio_set_level(m.pin,values[m.signal]&1);
+    }
+}
+static void runner(void *arg) {
+    (void)arg;
+    uint32_t in[VS_MAX_SIGNALS]={0}, state[VS_MAX_SIGNALS]={0}, val[VS_MAX_SIGNALS];
+    int high=0;
+    while(!io.stopping) {
+        ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+        if(io.stopping) break;
+        high=!high;
+        for(int j=0;j<io.count;j++) {
+            mapping m=io.map[j];
+            if(io.c->signals[m.signal].kind==1) in[m.signal]=gpio_get_level(m.pin);
+        }
+        if(io.clock>=0) in[io.clock]=high;
+        int rc=(high && io.clock>=0 && io.c->seq_count) ?
+            vs_step(io.c,in,state,val) : vs_eval_state(io.c,in,state,val);
+        if(!rc) output_values(val);
+        else {ESP_LOGE(TAG,"Runtime evaluation failed; stopping output updates");
+            ulTaskNotifyTake(pdTRUE,portMAX_DELAY); break;}
+    }
+    xSemaphoreGive(io.stopped);
+    vTaskDelete(NULL);
+}
+void io_stop(void) {
+    if(io.timer) {esp_timer_stop(io.timer); esp_timer_delete(io.timer); io.timer=NULL;}
+    if(io.task) {
+        io.stopping=true; xTaskNotifyGive(io.task);
+        xSemaphoreTake(io.stopped,portMAX_DELAY); io.task=NULL;
+    }
+    if(io.stopped) {vSemaphoreDelete(io.stopped); io.stopped=NULL;}
+    for(int j=0;j<io.configured;j++) {
+        if(io.map[j].pwm_hz) ledc_stop(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0,0);
+        gpio_reset_pin(io.map[j].pin);
+    }
+    memset(&io,0,sizeof(io));
+}
+void io_start(const vs_circuit *c,const char *source) {
+    io_stop();
+    io.c=c;
+    if(parse(c,source)) {ESP_LOGE(TAG,"Invalid IO directive; physical IO disabled"); io_stop(); return;}
+    if(!io.count && io.clock<0) return;
+    if(c->seq_count && io.clock<0) {ESP_LOGE(TAG,"Clocked IO needs @clock name Hz"); io_stop(); return;}
+    for(int j=0;j<io.count;j++) {
+        mapping m=io.map[j];
+        esp_err_t err=ESP_OK;
+        if(m.pwm_hz) {
+            ledc_timer_config_t t={.speed_mode=LEDC_LOW_SPEED_MODE,.duty_resolution=LEDC_TIMER_8_BIT,
+                .timer_num=LEDC_TIMER_0,.freq_hz=m.pwm_hz,.clk_cfg=LEDC_AUTO_CLK};
+            err=ledc_timer_config(&t);
+            if(err==ESP_OK) {
+                ledc_channel_config_t ch={.gpio_num=m.pin,.speed_mode=LEDC_LOW_SPEED_MODE,
+                    .channel=LEDC_CHANNEL_0,.timer_sel=LEDC_TIMER_0,.duty=0,.hpoint=0};
+                err=ledc_channel_config(&ch);
+            }
+        } else {
+            int output=c->signals[m.signal].kind==2;
+            if(output) gpio_set_level(m.pin,0);
+            gpio_config_t cfg={.pin_bit_mask=UINT64_C(1)<<m.pin,.mode=output?GPIO_MODE_OUTPUT:GPIO_MODE_INPUT,
+                .pull_up_en=GPIO_PULLUP_DISABLE,.pull_down_en=GPIO_PULLDOWN_DISABLE,.intr_type=GPIO_INTR_DISABLE};
+            err=gpio_config(&cfg);
+        }
+        if(err!=ESP_OK) {ESP_LOGE(TAG,"GPIO/PWM configuration failed: %s",esp_err_to_name(err)); io_stop(); return;}
+        io.configured++;
+    }
+    io.stopped=xSemaphoreCreateBinary();
+    if(!io.stopped || xTaskCreate(runner,"fpga_io",12288,NULL,5,&io.task)!=pdPASS) {
+        ESP_LOGE(TAG,"Cannot start IO task"); io_stop(); return;
+    }
+    const esp_timer_create_args_t args={.callback=timer_tick,.name="fpga_tick"};
+    if(esp_timer_create(&args,&io.timer)!=ESP_OK ||
+       esp_timer_start_periodic(io.timer,500000/io.hz)!=ESP_OK) {
+        ESP_LOGE(TAG,"Cannot start IO timer"); io_stop(); return;
+    }
+    ESP_LOGI(TAG,"Physical IO enabled: %d mappings, software clock %d Hz",io.count,io.hz);
+}
