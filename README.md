@@ -69,6 +69,32 @@ The static site lives in `website/` and serves firmware directly from Vercel. Th
 
 After building new firmware, run `python3 scripts/sync-website-firmware.py` to update the downloadable files and checksums. Commit those files and update the release label in `website/index.html` for a new release. Firmware files in the deployed website are publicly downloadable. The GitHub source repository can remain private.
 
+## Automated board test scripts (Windows & Linux/macOS)
+
+Each release includes `test-board.py`, `test-board.sh` (Linux/macOS), and `test-board.bat` (Windows) — also stored in `scripts/`.
+
+For **ESP32-S3** (requires Python 3.8+, `esptool`, and `pyserial`):
+
+```bash
+# Install dependencies once
+pip install esptool pyserial
+
+# Linux / macOS: probe chip, partition table, Stages 6–15 self-tests, and USB MSC ready
+./scripts/test-board.sh --board esp32s3 --port /dev/ttyACM0
+
+# Optional: flash an app .bin at 0x10000 before verifying boot
+./scripts/test-board.sh --board esp32s3 --port /dev/ttyACM0 --flash MCU-FPGA-Lab-ESP32-S3-octal-psram-app.bin
+
+# Windows (Command Prompt / PowerShell)
+scripts\test-board.bat --board esp32s3 --port COM3
+```
+
+For **Pico / Pico W** (stdlib only, checks the mounted Lab drive):
+
+```bash
+./scripts/test-board.sh --board pico --drive /run/media/$USER/5421-0080
+```
+
 ## Build and test
 
 Use ESP-IDF 6.1.1 with the ESP32-S3 toolchain. Activate its environment, then run
