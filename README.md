@@ -174,8 +174,12 @@ Signed arithmetic, arbitrary packed ranges, X/Z values, positional module connec
 Use MCU-FPGA-Lab-Pico-Pico-W.uf2 on either RP2040 board. The firmware probes
 the CYW43439 using the Pico SDK. On a regular Pico, Wi-Fi inputs stay low and
 transmit does nothing. The @pico_led directive selects GPIO25 on Pico or the
-wireless-chip LED on Pico W. Physical operation of this unified build remains
-unverified.
+wireless-chip LED on Pico W. It builds with `boot2_generic_03h`
+(`PICO_FLASH_SPI_CLKDIV=4`), `PICO_XOSC_STARTUP_DELAY_MULTIPLIER=64`, and early
+USB initialization before storage/wireless startup. Physical boot, USB mass
+storage (`project.v`, `status.txt`, `wave.vcd`), simulator self-test, and
+CYW43439 detection have been verified on Pico W; regular Pico boot, Wi-Fi UDP,
+and eject-triggered reruns still need live hardware checks.
 
 On either board, hold BOOTSEL while connecting, then copy the UF2 to RPI-RP2.
 This replaces existing firmware. Save project.v and safely eject the Lab drive
