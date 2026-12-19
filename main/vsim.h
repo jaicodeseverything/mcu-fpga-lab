@@ -1,4 +1,5 @@
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 #define VS_MAX_SIGNALS 64
 #define VS_MAX_NODES 256
@@ -17,3 +18,12 @@ int vs_eval(const vs_circuit *c, const uint32_t *inputs, uint32_t *values);
 int vs_eval_state(const vs_circuit *c, const uint32_t *inputs, const uint32_t *state, uint32_t *values);
 // Advance all registers simultaneously on one explicit rising edge.
 int vs_step(const vs_circuit *c, const uint32_t *inputs, uint32_t *state, uint32_t *values);
+// Locate the end of the first module, ignoring comments. Returns 0 on failure.
+size_t vs_module_end(const char *source, char name[VS_NAME]);
+typedef void (*vs_trace_fn)(void *arg, uint64_t time, const uint32_t *values);
+typedef struct {unsigned checks, failures, events; uint64_t time;} vs_tb_result;
+// Run a bounded, single-instance testbench following the DUT module.
+// The testbench must use matching signal names and named port connections.
+int vs_testbench(vs_circuit *c, const char *source, const char *dut_name,
+                 vs_tb_result *result, vs_trace_fn trace, void *arg);
+int vs_has_code(const char *source);

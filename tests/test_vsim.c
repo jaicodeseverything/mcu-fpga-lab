@@ -72,5 +72,15 @@ int main(void) {
     in[0]=7; assert(!vs_eval(&c,in,out)); assert(out[1]==0);
     invalid("module m(input a, output reg y); always @* if(a) y=1; endmodule");
     invalid("module m(input a, output reg y); always @* y<=a; endmodule");
+    const char *tb="module tb; reg [3:0] a,b; wire [4:0] sum; adder dut(.a(a),.b(b),.sum(sum)); initial begin a=15; b=1; #1; if(sum!=16) $error(\"bad\"); a=1; #2; if(sum!=2) $error(\"bad\"); $finish; end endmodule";
+    valid("module adder(input [3:0] a, input [3:0] b, output [4:0] sum); assign sum=a+b; endmodule");
+    vs_tb_result report;
+    assert(!vs_testbench(&c,tb,"adder",&report,NULL,NULL));
+    assert(report.checks==2 && report.failures==0 && report.time==3);
+    const char *bad="module tb; adder dut(.a(a),.b(b),.sum(sum)); initial begin a=0; b=0; #1; if(sum!=1) $error(\"bad\"); end endmodule";
+    assert(!vs_testbench(&c,bad,"adder",&report,NULL,NULL)); assert(report.failures==1);
+    char name[VS_NAME];
+    assert(vs_module_end("/* endmodule */ module x(); endmodule module tb;",name)>0);
+    assert(!strcmp(name,"x") && vs_has_code(" // hi\n module tb;") && !vs_has_code(" // hi\n"));
     puts("All simulator tests passed");
 }

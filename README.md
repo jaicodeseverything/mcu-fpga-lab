@@ -1,6 +1,8 @@
-# ESP FPGA Emulator
+# MCU FPGA Lab
 
-An ESP32-S3 project for experimenting with a small Verilog interpreter. Edit a source file on a USB drive, run it in software, and inspect results over UART. Optional directives map signals to physical GPIO and an LEDC PWM channel.
+An MCU platform for experimenting with a small Verilog interpreter. Edit a source file on a USB drive, run it in software, and inspect results over UART. Optional directives map signals to physical GPIO and an LEDC PWM channel.
+
+The current firmware target is **ESP32-S3**. Ports for the original ESP32, Raspberry Pi Pico, Pico W, Pico 2 and Pico 2 W are planned. Those targets are not implemented yet.
 
 This is a teaching prototype. It does not synthesize an FPGA bitstream or implement the full Verilog language.
 
@@ -16,15 +18,15 @@ This is a teaching prototype. It does not synthesize an FPGA bitstream or implem
 | 6 | Unsigned buses up to 32 bits, addition, subtraction, comparisons, muxes and selects |
 | 7 | One rising-edge clock, registers and simultaneous nonblocking updates; optional GPIO and PWM |
 | 8 | Clocked and combinational if/else, case and begin/end blocks |
-| 9 | Testbenches planned |
-| 10 | VCD waveform export planned |
+| 9 | Single-instance testbenches with explicit delays and checks |
+| 10 | VCD waveform export to the USB drive |
 
 ## Build and test
 
 Use ESP-IDF 6.1.1 with the ESP32-S3 toolchain. Activate its environment, then run
 
 ```bash
-idf.py -B build-emulator build
+idf.py -B build-lab build
 ./scripts/test-host.sh
 ./scripts/run-qemu.sh
 ```
@@ -38,7 +40,7 @@ The first full installation needs the bootloader, partition table and app from t
 For an app-only update on a board already running this project's partition layout,
 
 ```bash
-idf.py -B build-emulator -p /dev/ttyACM0 app-flash
+idf.py -B build-lab -p /dev/ttyACM0 app-flash
 ```
 
 Check the serial port name before flashing. Use the UART connector for logs at 115200 baud and the native USB OTG connector for the drive. The latter must be wired to S3 GPIO19/20.
@@ -64,6 +66,14 @@ See `examples/enabled_counter.v` for a synchronous reset and enable, and `exampl
 Clocked blocks support nonblocking assignments (`<=`), nested `if/else`, `case` with numeric labels and an optional final `default`, and `begin/end`. Registers hold their previous value when no branch assigns them. Each register may be driven by only one block.
 
 Combinational `always @(*)` and `always @*` blocks use blocking assignments (`=`). Give each combinational register an unconditional default assignment before conditional assignments. The parser rejects potentially incomplete assignments to avoid modeling latches. Case wildcard matching, blocking assignments in clocked blocks, asynchronous resets and arbitrary sensitivity lists are unsupported.
+
+## Testbenches and waveforms
+
+Put the DUT module first and one testbench module second in `project.v`. See `examples/testbench.v`. The testbench uses matching signal and port names, one DUT instance and one `initial` block. Drive inputs with blocking assignments, advance time with `#N`, and check results with `if (...) $error;` or `$fatal;`. Use `$finish;` to stop stimulus. Explicit clock toggles advance clocked DUT registers on rising edges. The simulator uses 1 ns per delay unit.
+
+The supported testbench subset excludes parallel processes, automatic clock generators, general tasks, formatted display, and full event scheduling. Testbench runs do not enable physical GPIO. The limit is 10,000 statements and 1,000,000,000 ns.
+
+Successful runs write `wave.vcd` on the USB drive. Open it in GTKWave. For designs without a testbench, the demonstration samples are also recorded with one nanosecond per sample. Waveforms larger than approximately 256 KiB are discarded. Save and eject to run, then reset the board to see the updated file. Keep a copy of any important waveform because the next successful run replaces it.
 
 ## Physical GPIO and clock
 
@@ -104,7 +114,8 @@ Signed arithmetic, concatenation, arbitrary ranges, multiplication, delays, X/Z 
 
 ## Layout
 
-- `main/vsim.c` and `main/vsim.h` implement parsing and simulation.
+- `main/vsim.c` and `main/vsim.h` implement parsing, simulation and testbenches.
+- `main/vcd.c` writes VCD waveforms.
 - `main/io_runtime.c` handles opt-in GPIO, the software clock and LEDC PWM.
 - `main/main.c` handles USB storage, boot self-tests and serial output.
 - `examples/` contains sample projects.

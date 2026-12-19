@@ -28,6 +28,14 @@ static void next(parser *p) {
     const char *start=s;
     if(isalpha((unsigned char)*s)||*s=='_') {
         do {s++;} while(isalnum((unsigned char)*s)||*s=='_'||*s=='$');
+    } else if(*s=='"') {
+        s++;
+        while(*s && *s!='"') { if(*s=='\\' && s[1]) s++; if(*s=='\n') p->line++; s++; }
+        if(*s!='"') {p->p=s; strcpy(p->tok,"EOF"); fail(p,"Unclosed string"); return;}
+        s++;
+        size_t len=(size_t)(s-start);
+        if(len>=sizeof(p->tok)) len=sizeof(p->tok)-1;
+        memcpy(p->tok,start,len); p->tok[len]=0; p->p=s; return;
     } else if(isdigit((unsigned char)*s)) {
         while(isalnum((unsigned char)*s)||*s=='_'||*s=='\'') s++;
     } else if(*s) {
@@ -380,4 +388,155 @@ int vs_step(const vs_circuit *c,const uint32_t *inputs,uint32_t *state,uint32_t 
     }
     for(int i=0;i<c->ns;i++) if(c->signals[i].sequential) state[i]=next_state[i];
     return vs_eval_state(c,inputs,state,values);
+}
+
+size_t vs_module_end(const char *source,char name[VS_NAME]) {
+    vs_circuit scratch={0};
+    parser p={.c=&scratch,.p=source,.line=1}; next(&p);
+    if(!take(&p,"module") || !ident(&p)) return 0;
+    strcpy(name,p.tok);
+    while(!p.bad && p.tok[0] && !is(&p,"endmodule")) next(&p);
+    return p.bad || !is(&p,"endmodule") ? 0 : (size_t)(p.p-source);
+}
+
+typedef struct {
+    parser p;
+    uint32_t inputs[VS_MAX_SIGNALS], state[VS_MAX_SIGNALS], values[VS_MAX_SIGNALS];
+    vs_tb_result *r;
+    vs_trace_fn trace;
+    void *arg;
+    int finished;
+} tb_context;
+static int tb_eval(tb_context *t) {
+    if(vs_eval_state(t->p.c,t->inputs,t->state,t->values)) {
+        fail(&t->p,"Testbench evaluation failed"); return -1;
+    }
+    return 0;
+}
+static void tb_trace(tb_context *t) {
+    if(!tb_eval(t) && t->trace) t->trace(t->arg,t->r->time,t->values);
+}
+static int tb_expr(tb_context *t,int context,uint32_t *value) {
+    parser *p=&t->p; int saved=p->c->nn;
+    int n=expr(p,1,0);
+    int rc=p->bad?-1:eval(p->c,n,t->values,context,0,value);
+    p->c->nn=saved;
+    if(rc && !p->bad) fail(p,"Invalid testbench expression");
+    return rc;
+}
+static void tb_statement(tb_context *t,int active,int depth) {
+    parser *p=&t->p;
+    if(p->bad) return;
+    active=active && !t->finished;
+    if(depth>16 || ++t->r->events>10000) {fail(p,"Testbench limit exceeded"); return;}
+    if(take(p,";")) return;
+    if(take(p,"begin")) {
+        while(!p->bad && p->tok[0] && !is(p,"end")) tb_statement(t,active,depth+1);
+        need(p,"end");
+        return;
+    }
+    if(take(p,"#")) {
+        int delay=decimal(p);
+        if(delay<0 || t->r->time+(uint64_t)delay>UINT64_C(1000000000)) {fail(p,"Time limit exceeded"); return;}
+        if(active) {t->r->time+=(uint64_t)delay; tb_trace(t);}
+        if(take(p,";")) return;
+        tb_statement(t,active,depth+1); return;
+    }
+    if(take(p,"if")) {
+        need(p,"("); uint32_t cond=0; tb_expr(t,0,&cond); need(p,")");
+        if(active) t->r->checks++;
+        tb_statement(t,active && cond!=0,depth+1);
+        if(take(p,"else")) tb_statement(t,active && cond==0,depth+1);
+        return;
+    }
+    if(take(p,"$")) {
+        int error=is(p,"error")||is(p,"fatal"), finish=is(p,"finish"), display=is(p,"display");
+        if(!error && !finish && !display) {fail(p,"Unsupported system task"); return;}
+        next(p);
+        if(take(p,"(")) {
+            if(active && display && p->tok[0]=='"') {
+                char msg[VS_NAME]; strcpy(msg,p->tok);
+                size_t len=strlen(msg);
+                if(len>1 && msg[len-1]=='"') msg[len-1]=0;
+                printf("TB @%llu: %s\n",(unsigned long long)t->r->time,msg+1);
+            }
+            int nesting=1;
+            while(!p->bad && p->tok[0] && nesting) {
+                if(is(p,"(")) nesting++;
+                else if(is(p,")")) nesting--;
+                next(p);
+            }
+            if(nesting) {fail(p,"Unclosed system task"); return;}
+        }
+        need(p,";");
+        if(active && error) t->r->failures++;
+        if(active && finish) t->finished=1;
+        return;
+    }
+    int i=find(p,p->tok);
+    if(i<0 || p->c->signals[i].kind!=IN) {fail(p,"Testbench may assign DUT inputs only"); return;}
+    next(p); need(p,"="); uint32_t value=0;
+    tb_expr(t,p->c->signals[i].width,&value); need(p,";");
+    if(p->bad || !active) return;
+    uint32_t old=t->inputs[i];
+    t->inputs[i]=value&mask(p->c->signals[i].width);
+    if(p->c->seq_count && i==p->c->clock && !old && t->inputs[i]) {
+        if(vs_step(p->c,t->inputs,t->state,t->values)) {fail(p,"Clock step failed"); return;}
+    }
+    tb_trace(t);
+}
+int vs_testbench(vs_circuit *c,const char *source,const char *dut_name,
+                 vs_tb_result *result,vs_trace_fn trace,void *arg) {
+    memset(result,0,sizeof(*result));
+    tb_context t={.p={.c=c,.p=source,.line=1},.r=result,.trace=trace,.arg=arg};
+    parser *p=&t.p; next(p); need(p,"module");
+    if(!ident(p)) fail(p,"Expected testbench name"); else next(p);
+    if(take(p,"(")) need(p,")");
+    need(p,";");
+    int instantiated=0, initial=0;
+    while(!p->bad && p->tok[0] && !is(p,"endmodule")) {
+        if(is(p,"reg") || is(p,"wire")) {
+            next(p); int w=range(p);
+            do {
+                int i=find(p,p->tok);
+                if(i<0 || c->signals[i].width!=w) {fail(p,"Testbench declaration must match DUT signal"); break;}
+                next(p);
+            } while(!p->bad && take(p,","));
+            need(p,";");
+        } else if(take(p,"initial")) {
+            if(!instantiated) {fail(p,"Place DUT instance before initial block"); break;}
+            if(initial++) {fail(p,"Only one initial block supported"); break;}
+            tb_trace(&t);
+            tb_statement(&t,1,0);
+            // Statements after $finish are parsed without executing them.
+        } else if(is(p,dut_name)) {
+            next(p);
+            if(instantiated++ || !ident(p)) {fail(p,"Expected one DUT instance"); break;}
+            next(p); need(p,"(");
+            if(!is(p,")")) do {
+                need(p,"."); int i=find(p,p->tok);
+                if(i<0) {fail(p,"Unknown DUT port"); break;}
+                char name[VS_NAME]; strcpy(name,p->tok); next(p); need(p,"(");
+                if(!is(p,name)) {fail(p,"Use matching port and signal names"); break;}
+                next(p); need(p,")");
+            } while(!p->bad && take(p,","));
+            need(p,")"); need(p,";");
+        } else {fail(p,"Unsupported testbench statement"); break;}
+    }
+    need(p,"endmodule");
+    if(!p->bad && (!instantiated || !initial)) fail(p,"Testbench needs one DUT and one initial block");
+    return p->bad?-1:0;
+}
+int vs_has_code(const char *s) {
+    for(;;) {
+        while(isspace((unsigned char)*s)) s++;
+        if(s[0]=='/' && s[1]=='/') {while(*s && *s!='\n') s++; continue;}
+        if(s[0]=='/' && s[1]=='*') {
+            s+=2;
+            while(*s && !(s[0]=='*' && s[1]=='/')) s++;
+            if(!*s) return 1;
+            s+=2; continue;
+        }
+        return *s!=0;
+    }
 }

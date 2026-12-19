@@ -84,3 +84,4 @@ Desktop.ini
 /.devcontainer/
 /.vscode/
 /tests/*.log
+/build-lab/

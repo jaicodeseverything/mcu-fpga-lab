@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "vsim.h"
 #include "io_runtime.h"
+#include "vcd.h"
 
 #define SOURCE_LIMIT 16384
 #define PROJECT_PATH "/data/project.v"
@@ -82,7 +83,20 @@ failed:
     ESP_LOGE(tag,"Stage 8 conditional self-test failed");
 }
 
-static void simulate_clocked(void)
+static void stage9_selftest(void)
+{
+    const char *dut="module inv(input a, output y); assign y=~a; endmodule";
+    const char *tb="module tb; reg a; wire y; inv dut(.a(a),.y(y)); "
+        "initial begin a=0; #1; if(y!=1) $error; a=1; #1; if(y!=0) $error; $finish; end endmodule";
+    vs_tb_result result;
+    if(vs_compile(&circuit,dut) || vs_testbench(&circuit,tb,"inv",&result,NULL,NULL) ||
+       result.checks!=2 || result.failures) {
+        ESP_LOGE(tag,"Stage 9 testbench self-test failed"); return;
+    }
+    ESP_LOGI(tag,"Stage 9 self-test passed: 2 checks");
+}
+
+static void simulate_clocked(vcd_writer *wave)
 {
     uint32_t in[VS_MAX_SIGNALS]={0}, state[VS_MAX_SIGNALS]={0}, out[VS_MAX_SIGNALS];
     for(unsigned cycle=0;cycle<=16;cycle++) {
@@ -94,11 +108,22 @@ static void simulate_clocked(void)
         in[circuit.clock]=cycle!=0;
         int err=cycle ? vs_step(&circuit,in,state,out) : vs_eval_state(&circuit,in,state,out);
         if(err) { ESP_LOGE(tag,"Clock evaluation failed"); return; }
+        vcd_sample(wave,cycle,out);
         printf("  cycle=%u ",cycle);
         for(int i=0;i<circuit.ns;i++) if(circuit.signals[i].kind==2)
             printf("%s=%" PRIu32 " ",circuit.signals[i].name,out[i]);
         printf("\n");
     }
+}
+
+static void publish_wave(vcd_writer *wave,int success)
+{
+    if(!wave->file) return;
+    if(vcd_close(wave) || !success) {remove("/data/wave.tmp"); return;}
+    // FAT rename does not reliably replace an existing file.
+    remove("/data/wave.vcd");
+    if(rename("/data/wave.tmp","/data/wave.vcd")) ESP_LOGW(tag,"Cannot publish waveform");
+    else ESP_LOGI(tag,"Waveform saved to wave.vcd");
 }
 
 static void simulate(void)
@@ -114,9 +139,28 @@ static void simulate(void)
         ESP_LOGE(tag,"Invalid file or source exceeds 16 KiB"); return;
     }
     source[n]=0;
-    if(vs_compile(&circuit,source)) { ESP_LOGE(tag,"%s",circuit.error); return; }
+    char dut_name[VS_NAME];
+    size_t end=vs_module_end(source,dut_name);
+    if(!end) {ESP_LOGE(tag,"Cannot locate DUT module"); return;}
+    char saved=source[end]; source[end]=0;
+    int compiled=vs_compile(&circuit,source);
+    source[end]=saved;
+    if(compiled) { ESP_LOGE(tag,"%s",circuit.error); return; }
     ESP_LOGI(tag,"Compiled %d signals, %d expression nodes",circuit.ns,circuit.nn);
-    if(circuit.seq_count) { simulate_clocked(); io_start(&circuit,source); return; }
+    vcd_writer wave={0};
+    if(vcd_open(&wave,"/data/wave.tmp",&circuit)) ESP_LOGW(tag,"Waveform unavailable");
+    if(vs_has_code(source+end)) {
+        vs_tb_result result;
+        int rc=vs_testbench(&circuit,source+end,dut_name,&result,vcd_sample,&wave);
+        if(rc) ESP_LOGE(tag,"Testbench: %s",circuit.error);
+        else ESP_LOGI(tag,"Testbench: %u checks, %u failures, time %llu ns",
+                      result.checks,result.failures,(unsigned long long)result.time);
+        publish_wave(&wave,!rc && !result.failures);
+        return;
+    }
+    if(circuit.seq_count) {
+        simulate_clocked(&wave); publish_wave(&wave,1); io_start(&circuit,source); return;
+    }
     int inputs[VS_MAX_SIGNALS], count=0, bits=0;
     for(int i=0;i<circuit.ns;i++) if(circuit.signals[i].kind==1) {
         inputs[count++]=i; bits+=circuit.signals[i].width;
@@ -144,11 +188,13 @@ static void simulate(void)
             }
         }
         if(vs_eval(&circuit,in,values)) { ESP_LOGE(tag,"Evaluation failed"); return; }
+        vcd_sample(&wave,row,values);
         printf("  ");
         for(int i=0;i<circuit.ns;i++) if(circuit.signals[i].kind!=3)
             printf("%s=%" PRIu32 " ",circuit.signals[i].name,values[i]);
         printf("\n");
     }
+    publish_wave(&wave,1);
     io_start(&circuit,source);
 }
 
@@ -192,6 +238,7 @@ void app_main(void)
     stage6_selftest();
     stage7_selftest();
     stage8_selftest();
+    stage9_selftest();
     simulate();
     ESP_ERROR_CHECK(tinyusb_msc_set_storage_mount_point(storage,TINYUSB_MSC_STORAGE_MOUNT_USB));
     tinyusb_config_t usb=TINYUSB_DEFAULT_CONFIG();
