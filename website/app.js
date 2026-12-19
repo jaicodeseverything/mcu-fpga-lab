@@ -14,7 +14,7 @@ function update() {
   link.href = '/firmware/' + filename;
   link.textContent = pico ? 'Download .uf2 ↓' : 'Download .bin ↓';
   document.getElementById('install-note').textContent = pico ?
-    'Experimental shared Pico / Pico W build. Wi-Fi requires a detected wireless chip. Back up existing firmware first.' :
+    'Shared Pico / Pico W build (v0.5.1). Wi-Fi requires a detected wireless chip. Back up existing firmware first.' :
     'Back up important board data first. A full image writes the bootloader, partition table and app. App images require the existing MCU FPGA Lab partition layout.';
   document.getElementById('command').textContent = pico ?
     'Hold BOOTSEL while connecting the Pico or Pico W, then copy ' + filename + ' to RPI-RP2.' :

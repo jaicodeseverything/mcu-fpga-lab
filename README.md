@@ -2,7 +2,7 @@
 
 An MCU platform for experimenting with a small Verilog interpreter. Edit a source file on a USB drive, run it in software, and inspect results over UART. Optional directives map signals to physical GPIO and an LEDC PWM channel.
 
-The established target is **ESP32-S3**. An experimental shared **Raspberry Pi Pico / Pico W** port is included. Original ESP32, Pico 2 and Pico 2 W remain planned.
+Supported targets are **ESP32-S3** and **Raspberry Pi Pico / Pico W** (shared UF2 firmware). Original ESP32, Pico 2 and Pico 2 W remain planned.
 
 This is a teaching prototype. It does not synthesize an FPGA bitstream or implement the full Verilog language.
 
@@ -169,7 +169,7 @@ Signed arithmetic, arbitrary packed ranges, X/Z values, positional module connec
 - `examples/` contains sample projects.
 - `tests/` and `scripts/` contain host tests and QEMU helpers.
 
-## Shared Pico / Pico W firmware (experimental)
+## Shared Pico / Pico W firmware
 
 Use MCU-FPGA-Lab-Pico-Pico-W.uf2 on either RP2040 board. The firmware probes
 the CYW43439 using the Pico SDK. On a regular Pico, Wi-Fi inputs stay low and

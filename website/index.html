@@ -13,8 +13,8 @@
     <section class="hero">
       <div><p class="eyebrow"><span class="dot"></span> FIRMWARE LIBRARY</p>
       <h1>MCU FPGA Lab</h1>
-      <p class="intro">Run small Verilog designs on your ESP32-S3. Choose a firmware build, download it and get started.</p>
-      <div class="tags"><span>ESP32-S3</span><span>ESP32-S3 v0.3.0 · Pico / Pico W preview</span><span>Stages 1–15</span></div></div>
+      <p class="intro">Run small Verilog designs on your ESP32-S3, Raspberry Pi Pico or Pico W. Choose a firmware build, download it and get started.</p>
+      <div class="tags"><span>ESP32-S3</span><span>Pico / Pico W</span><span>v0.5.1 · Stages 1–15</span></div></div>
       <div class="chip" aria-hidden="true"><svg viewBox="0 0 220 170" fill="none"><g stroke="#43d5b0" stroke-width="2" opacity=".7">
       <path d="M12 35h39m-39 20h39m-39 20h39m-39 20h39m-39 20h39m-39 20h39M169 35h39m-39 20h39m-39 20h39m-39 20h39m-39 20h39m-39 20h39M70 8v24m20-24v24m20-24v24m20-24v24m20-24v24M70 138v24m20-24v24m20-24v24m20-24v24m20-24v24"/>
       </g><rect x="49" y="30" width="122" height="110" rx="10" fill="#172f38" stroke="#43d5b0" stroke-width="2"/>
@@ -23,7 +23,7 @@
     <section class="panel">
       <p class="eyebrow">01 / SELECT HARDWARE</p><h2>Download firmware</h2>
       <label for="target">Board</label>
-      <select id="target"><option value="s3">ESP32-S3</option><option value="pico">Raspberry Pi Pico / Pico W · experimental</option></select>
+      <select id="target"><option value="s3">ESP32-S3</option><option value="pico">Raspberry Pi Pico / Pico W</option></select>
       <div id="s3-options">
       <p class="muted">Check the module marking or board documentation for its PSRAM type.</p>
       <div class="choices" role="group" aria-label="PSRAM type">
@@ -40,7 +40,7 @@
       <p id="install-note">Back up important board data first. A full image writes the bootloader, partition table and app. App images require the existing MCU FPGA Lab partition layout.</p>
       <pre><code id="command"></code></pre><p class="muted">Replace the serial port with your board’s port. See the README in the repository for USB setup and examples.</p>
     </section>
-    <section class="roadmap"><p class="eyebrow">ROADMAP</p><h2>More boards later</h2><p>Original ESP32, Pico 2 and Pico 2 W are planned. Pico and Pico W share experimental firmware.</p></section>
+    <section class="roadmap"><p class="eyebrow">ROADMAP</p><h2>More boards later</h2><p>Original ESP32, Pico 2 and Pico 2 W are planned. Pico and Pico W share a single UF2 firmware build.</p></section>
   </main><footer>MCU FPGA Lab · Software simulation for learning</footer>
   <script src="/manifest.js"></script><script src="/app.js"></script>
 </body>
