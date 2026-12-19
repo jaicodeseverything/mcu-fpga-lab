@@ -15,7 +15,7 @@ static vs_circuit circuit;
 static char source[SOURCE_LIMIT+1];
 static char report[256];
 static FATFS fs;
-static bool ejected,dirty,run_pending;
+static bool ejected,dirty,run_pending,disk_ready;
 static uint64_t commit_after;
 static unsigned wave_bytes;
 static bool wave_failed;
@@ -160,19 +160,19 @@ void tud_msc_inquiry_cb(uint8_t lun,uint8_t vendor[8],uint8_t product[16],uint8_
     (void)lun; memcpy(vendor,"MCU Lab ",8); memcpy(product,"Pico Storage    ",16); memcpy(rev,"0300",4);
 }
 bool tud_msc_test_unit_ready_cb(uint8_t lun) {
-    (void)lun; if(ejected) {tud_msc_set_sense(0,0x02,0x3a,0); return false;} return true;
+    (void)lun; if(ejected || !disk_ready) {tud_msc_set_sense(0,0x02,0x3a,0); return false;} return true;
 }
 void tud_msc_capacity_cb(uint8_t lun,uint32_t *count,uint16_t *size) {
     (void)lun; *count=LAB_DISK_BYTES/512; *size=512;
 }
 int32_t tud_msc_read10_cb(uint8_t lun,uint32_t lba,uint32_t offset,void *buf,uint32_t size) {
     (void)lun; uint64_t pos=(uint64_t)lba*512+offset;
-    if(ejected || pos+size>LAB_DISK_BYTES) return -1;
+    if(ejected || !disk_ready || pos+size>LAB_DISK_BYTES) return -1;
     memcpy(buf,lab_disk+(size_t)pos,size); return (int32_t)size;
 }
 int32_t tud_msc_write10_cb(uint8_t lun,uint32_t lba,uint32_t offset,uint8_t *buf,uint32_t size) {
     (void)lun; uint64_t pos=(uint64_t)lba*512+offset;
-    if(ejected || pos+size>LAB_DISK_BYTES) return -1;
+    if(ejected || !disk_ready || pos+size>LAB_DISK_BYTES) return -1;
     memcpy(lab_disk+(size_t)pos,buf,size); dirty=true; return (int32_t)size;
 }
 bool tud_msc_start_stop_cb(uint8_t lun,uint8_t power,bool start,bool load_eject) {
@@ -192,19 +192,37 @@ void tud_umount_cb(void) {
 }
 static __attribute__((noreturn,used,noinline)) void application(void) {
     stdio_init_all();
-    lab_wireless_init();
+    tusb_init();
+    for(int i=0;i<100;i++) {tud_task_ext(0,false); tight_loop_contents();}
     selftest_ok=boot_selftest();
     printf("Simulator self-test: %s\n",selftest_ok?"PASS":"FAIL");
     bool loaded=lab_storage_load();
+    bool fs_ready=false;
     if(!loaded) {
-        if(!format_disk()) {printf("Filesystem format failed\n"); for(;;) tight_loop_contents();}
-    } else if(!mount_disk()) {printf("Stored filesystem invalid; preserving flash\n"); for(;;) tight_loop_contents();}
-    run_and_report(); f_mount(NULL,"",0);
-    if(!loaded && !lab_storage_save()) printf("Initial storage save failed\n");
-    tusb_init();
+        fs_ready=format_disk();
+        if(!fs_ready) printf("Filesystem format failed\n");
+    } else {
+        fs_ready=mount_disk();
+        if(!fs_ready) printf("Stored filesystem invalid; preserving flash\n");
+    }
+    if(fs_ready) {
+        f_mount(NULL,"",0);
+        if(!loaded && !lab_storage_save()) printf("Initial storage save failed\n");
+    }
+    disk_ready=fs_ready;
     printf("USB drive ready. Save project.v and safely eject to run. Reconnect to view wave.vcd.\n");
+    uint64_t usb_warmup=time_us_64()+500000;
+    while(time_us_64()<usb_warmup) {
+        tud_task_ext(0,false);
+        tight_loop_contents();
+    }
+    lab_wireless_init();
+    if(fs_ready && mount_disk()) {
+        run_and_report(); f_mount(NULL,"",0);
+        if(!lab_storage_save()) printf("Initial status save failed\n");
+    }
     for(;;) {
-        tud_task();
+        tud_task_ext(0,false);
         if(run_pending && time_us_64()>=commit_after) {
             run_pending=false;
             if(dirty && !lab_storage_save()) printf("Storage commit failed\n");

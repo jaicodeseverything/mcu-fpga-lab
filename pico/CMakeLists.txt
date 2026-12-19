@@ -20,6 +20,12 @@ endforeach()
 configure_file(ffconf.h "${CMAKE_BINARY_DIR}/fatfs/ffconf.h" COPYONLY)
 add_executable(mcu_fpga_lab_pico main.c storage.c diskio.c usb_descriptors.c io.c wireless.c
     ../main/vsim.c "${CMAKE_BINARY_DIR}/fatfs/ff.c")
+# Use generic 03h boot stage2 at CLKDIV=4 and extended XOSC startup delay so
+# Pico / Pico W boards with alternate flash chips or slower crystals boot reliably.
+pico_define_boot_stage2(bs2_generic_03h ${PICO_SDK_PATH}/src/rp2040/boot_stage2/boot2_generic_03h.S)
+target_compile_definitions(bs2_generic_03h PRIVATE PICO_FLASH_SPI_CLKDIV=4)
+pico_set_boot_stage2(mcu_fpga_lab_pico bs2_generic_03h)
+target_compile_definitions(mcu_fpga_lab_pico PRIVATE PICO_XOSC_STARTUP_DELAY_MULTIPLIER=64)
 target_include_directories(mcu_fpga_lab_pico PRIVATE . ../main "${CMAKE_BINARY_DIR}/fatfs")
 target_link_libraries(mcu_fpga_lab_pico pico_stdlib pico_unique_id pico_cyw43_arch_lwip_poll
     hardware_flash hardware_sync hardware_pwm hardware_clocks tinyusb_device)
