@@ -2,7 +2,7 @@
 
 An MCU platform for experimenting with a small Verilog interpreter. Edit a source file on a USB drive, run it in software, and inspect results over UART. Optional directives map signals to physical GPIO and an LEDC PWM channel.
 
-The current firmware target is **ESP32-S3**. Ports for the original ESP32, Raspberry Pi Pico, Pico W, Pico 2 and Pico 2 W are planned. Those targets are not implemented yet.
+The established target is **ESP32-S3**. An experimental **Raspberry Pi Pico W** port is included. Original ESP32, Pico, Pico 2 and Pico 2 W remain planned.
 
 This is a teaching prototype. It does not synthesize an FPGA bitstream or implement the full Verilog language.
 
@@ -68,6 +68,24 @@ Automatic demonstration runs use one top-level clock input. Use a testbench to d
 The static site lives in `website/` and serves firmware directly from Vercel. The repository can be connected to Vercel for automatic deployments on pushes to the production branch. The `vercel.json` file selects the website output directory.
 
 After building new firmware, run `python3 scripts/sync-website-firmware.py` to update the downloadable files and checksums. Commit those files and update the release label in `website/index.html` for a new release. Firmware files in the deployed website are publicly downloadable. The GitHub source repository can remain private.
+
+## Raspberry Pi Pico W (experimental)
+
+The Pico W port uses the same Verilog parser and simulator. It provides a 64 KiB FAT USB drive, `project.v`, `status.txt`, and a bounded `wave.vcd`. The host filesystem is staged in RAM and saved to two alternating, checksummed flash slots after safe eject. Save and **safely eject** before unplugging, then reconnect to see the results. An unplug before eject can lose edits. The firmware reserves flash from 0x1d0000 onward.
+
+Build with Raspberry Pi's Pico C/C++ SDK 2.3.1 and its tinyusb and cyw43-driver submodules, plus an Arm embedded toolchain and CMake/Ninja.
+
+```bash
+export PICO_SDK_PATH=/path/to/pico-sdk
+./scripts/build-pico-w.sh
+PICO_SDK_PATH="$PICO_SDK_PATH" ./scripts/test-pico-fs.sh
+```
+
+The output is `build-pico-w/MCU-FPGA-Lab-Pico-W.uf2`. To install, hold BOOTSEL while connecting the Pico W, then copy the UF2 onto the RPI-RP2 drive. The board reboots. This replaces its existing firmware. The port was built and the UF2 was copied to an RP2040 bootloader, but normal USB enumeration and physical operation have not yet been confirmed.
+
+For physical outputs, `// @pico_led led` maps a scalar output named `led` to the Pico W onboard LED. The driver initializes the wireless chip for this LED. `@gpio`, `@clock` and `@pwm` also work with GPIO2–22 and the same directive syntax as above. Check the board pinout and use 3.3 V signals. The Pico W LED and external IO still need hardware verification. UART logs use GPIO0/1; `status.txt` is available over USB.
+
+Official references are the [Pico C/C++ SDK](https://www.raspberrypi.com/documentation/microcontrollers/c_sdk.html) and [Pico W datasheet](https://datasheets.raspberrypi.com/picow/pico-w-datasheet.pdf).
 
 ## Build and test
 

@@ -1,13 +1,24 @@
 let variant = 'no-psram';
 const image = document.getElementById('image');
+const target = document.getElementById('target');
 function update() {
-  const filename = 'MCU-FPGA-Lab-ESP32-S3-' + variant + '-' + image.value + '.bin';
+  const pico = target.value === 'pico';
+  const filename = pico ? 'MCU-FPGA-Lab-Pico-W.uf2' :
+    'MCU-FPGA-Lab-ESP32-S3-' + variant + '-' + image.value + '.bin';
   const info = firmwareManifest[filename];
+  document.getElementById('s3-options').hidden = pico;
   document.getElementById('filename').textContent = filename;
   document.getElementById('size').textContent = (info.size / 1024).toFixed(1) + ' KiB';
   document.getElementById('hash').textContent = info.sha256;
-  document.getElementById('download').href = '/firmware/' + filename;
-  document.getElementById('command').textContent = 'python -m esptool --chip esp32s3 -p /dev/ttyACM0 write-flash ' +
+  const link = document.getElementById('download');
+  link.href = '/firmware/' + filename;
+  link.textContent = pico ? 'Download .uf2 ↓' : 'Download .bin ↓';
+  document.getElementById('install-note').textContent = pico ?
+    'Experimental Pico W build. Back up existing firmware first. Hardware USB operation remains unverified.' :
+    'Back up important board data first. A full image writes the bootloader, partition table and app. App images require the existing MCU FPGA Lab partition layout.';
+  document.getElementById('command').textContent = pico ?
+    'Hold BOOTSEL while connecting the Pico W, then copy ' + filename + ' to RPI-RP2.' :
+    'python -m esptool --chip esp32s3 -p /dev/ttyACM0 write-flash ' +
     (image.value === 'full' ? '0x0 ' : '0x10000 ') + filename;
 }
 document.querySelectorAll('[data-variant]').forEach(button => {
@@ -21,4 +32,5 @@ document.querySelectorAll('[data-variant]').forEach(button => {
   });
 });
 image.addEventListener('change', update);
+target.addEventListener('change', update);
 update();

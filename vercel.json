@@ -6,8 +6,27 @@
     {
       "source": "/firmware/(.*)\\.bin",
       "headers": [
-        {"key": "Content-Type", "value": "application/octet-stream"},
-        {"key": "Content-Disposition", "value": "attachment"}
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment"
+        }
+      ]
+    },
+    {
+      "source": "/firmware/(.*)\\.uf2",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment"
+        }
       ]
     }
   ]

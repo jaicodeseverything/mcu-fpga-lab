@@ -88,3 +88,5 @@ Desktop.ini
 /build-s3-*/
 /release-firmware/
 !website/firmware/*.bin
+/build-pico-w/
+!website/firmware/*.uf2
