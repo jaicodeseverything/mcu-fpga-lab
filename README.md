@@ -164,7 +164,8 @@ Signed arithmetic, arbitrary packed ranges, X/Z values, positional module connec
 
 - `main/vsim.c` and `main/vsim.h` implement parsing, simulation and testbenches.
 - `main/vcd.c` writes VCD waveforms.
-- `main/io_runtime.c` handles opt-in GPIO, the software clock and LEDC PWM.
+- `main/io_runtime.c` handles opt-in GPIO, the software clock, LEDC PWM and Wi-Fi signal bindings.
+- `main/wifi_runtime.c` implements ESP32-S3 station Wi-Fi and UDP port 4242 configured by `wifi.txt`.
 - `main/main.c` handles USB storage, boot self-tests and serial output.
 - `examples/` contains sample projects.
 - `tests/` and `scripts/` contain host tests and QEMU helpers.
@@ -187,10 +188,7 @@ to run it. Reconnect to see status.txt and wave.vcd.
 
 ### Wi-Fi in Verilog
 
-On Pico W, create wifi.txt on the Lab drive with three lines: SSID, password
-(blank for an open network), and destination IPv4 address. Save and eject.
-Credentials are stored in plaintext on the drive. Remove wifi.txt and eject
-to clear the active configuration.
+On **ESP32-S3** and **Pico W**, create `wifi.txt` on the Lab drive with three lines: SSID, password (blank for an open network), and destination IPv4 address. Save and eject. Credentials are stored in plaintext on the drive. Remove `wifi.txt` and eject to clear the active configuration.
 
 Add these comments to project.v to connect scalar ports:
 

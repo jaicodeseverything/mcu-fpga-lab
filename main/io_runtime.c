@@ -1,4 +1,5 @@
 #include "io_runtime.h"
+#include "wifi_runtime.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -17,6 +18,8 @@ static struct {
     const vs_circuit *c;
     mapping map[MAX_MAP];
     int count, clock, hz, pwm_index, configured;
+    int w_present, w_connected, w_rx, w_tx;
+    bool last_tx;
     TaskHandle_t task;
     esp_timer_handle_t timer;
     SemaphoreHandle_t stopped;
@@ -32,6 +35,7 @@ static int signal_id(const vs_circuit *c,const char *name) {
 static int allowed_pin(int pin) {return pin>=4 && pin<=18;}
 static int parse(const vs_circuit *c,const char *src) {
     io.clock=-1; io.hz=10; io.pwm_index=-1;
+    io.w_present=io.w_connected=io.w_rx=io.w_tx=-1;
     while(*src) {
         const char *end=strchr(src,'\n'); if(!end) end=src+strlen(src);
         const char *p=src; while(p<end && isspace((unsigned char)*p)) p++;
@@ -49,6 +53,15 @@ static int parse(const vs_circuit *c,const char *src) {
                     if(fields!=3 || io.clock>=0 || c->signals[id].kind!=1 ||
                        c->signals[id].width!=1 || pin<1 || pin>100) return -1;
                     io.clock=id; io.hz=pin;
+                } else if(!strcmp(cmd,"@wifi_present") || !strcmp(cmd,"@wifi_connected") ||
+                          !strcmp(cmd,"@wifi_rx") || !strcmp(cmd,"@wifi_tx")) {
+                    int *slot=!strcmp(cmd,"@wifi_present")?&io.w_present:
+                              !strcmp(cmd,"@wifi_connected")?&io.w_connected:
+                              !strcmp(cmd,"@wifi_rx")?&io.w_rx:&io.w_tx;
+                    int kind=slot==&io.w_tx?2:1;
+                    if(fields!=2 || *slot>=0 || c->signals[id].kind!=kind ||
+                       c->signals[id].width!=1) return -1;
+                    *slot=id;
                 } else if(!strcmp(cmd,"@gpio") || !strcmp(cmd,"@pwm")) {
                     int pwm=!strcmp(cmd,"@pwm");
                     if(fields!=(pwm?4:3) || !allowed_pin(pin) || io.count==MAX_MAP) return -1;
@@ -95,8 +108,19 @@ static void runner(void *arg) {
             if(io.c->signals[m.signal].kind==1) in[m.signal]=gpio_get_level(m.pin);
         }
         if(io.clock>=0) in[io.clock]=high;
+        lab_wifi_poll();
+        if(io.w_present>=0) in[io.w_present]=lab_wifi_present();
+        if(io.w_connected>=0) in[io.w_connected]=lab_wifi_connected();
+        if(io.w_rx>=0) in[io.w_rx]=lab_wifi_rx();
         int rc=vs_event(io.c,in,prev,state,val);
-        if(!rc) {memcpy(prev,val,io.c->ns*sizeof(*prev)); output_values(val);}
+        if(!rc) {
+            memcpy(prev,val,io.c->ns*sizeof(*prev));
+            output_values(val);
+            if(io.w_tx>=0) {
+                bool bit=(val[io.w_tx]&1)!=0;
+                if(bit!=io.last_tx && lab_wifi_connected()) {lab_wifi_tx(bit); io.last_tx=bit;}
+            }
+        }
         else {ESP_LOGE(TAG,"Runtime evaluation failed; stopping output updates");
             ulTaskNotifyTake(pdTRUE,portMAX_DELAY); break;}
     }
@@ -120,7 +144,7 @@ void io_start(const vs_circuit *c,const char *source) {
     io_stop();
     io.c=c;
     if(parse(c,source)) {ESP_LOGE(TAG,"Invalid IO directive; physical IO disabled"); io_stop(); return;}
-    if(!io.count && io.clock<0) return;
+    if(!io.count && io.clock<0 && io.w_present<0 && io.w_connected<0 && io.w_rx<0 && io.w_tx<0) return;
     if(c->seq_count && io.clock<0) {ESP_LOGE(TAG,"Clocked IO needs @clock name Hz"); io_stop(); return;}
     for(int j=0;j<io.count;j++) {
         mapping m=io.map[j];

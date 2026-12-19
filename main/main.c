@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "vsim.h"
 #include "io_runtime.h"
+#include "wifi_runtime.h"
 #include "vcd.h"
 
 #define SOURCE_LIMIT 16384
@@ -177,6 +178,7 @@ static void publish_wave(vcd_writer *wave,int success)
 static void simulate(void)
 {
     io_stop();
+    lab_wifi_configure("/data/wifi.txt");
     FILE *f=fopen(PROJECT_PATH,"rb");
     if(!f) { ESP_LOGE(tag,"Cannot open project.v"); return; }
     size_t n=fread(source,1,SOURCE_LIMIT,f);
