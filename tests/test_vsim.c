@@ -48,7 +48,29 @@ int main(void) {
     memset(state,0,sizeof(state)); state[1]=1;
     assert(!vs_step(&c,in,state,out)); assert(out[1]==0 && out[2]==1);
     invalid("module t(input clk, output reg q); always @(negedge clk) q<=1; endmodule");
-    invalid("module t(input clk, output reg q); always @(posedge clk) if (clk) q<=1; endmodule");
+    invalid("module t(input clk, output reg q); always @(posedge clk) if (clk) q=1; endmodule");
     invalid("module t(input clk, output q); always @(posedge clk) q<=1; endmodule");
+    valid("module t(input clk, input rst, input en, output reg [3:0] q); always @(posedge clk) begin if(rst) q<=0; else if(en) q<=q+4'd1; end endmodule");
+    memset(state,0,sizeof(state)); memset(in,0,sizeof(in));
+    in[0]=1; in[2]=1;
+    assert(!vs_step(&c,in,state,out)); assert(out[3]==1);
+    in[2]=0; assert(!vs_step(&c,in,state,out)); assert(out[3]==1);
+    in[1]=1; assert(!vs_step(&c,in,state,out)); assert(out[3]==0);
+    valid("module t(input clk, input [1:0] sel, output reg [3:0] q); always @(posedge clk) case(sel) 0: q<=4'd3; 1,2: q<=4'd7; default: q<=4'd9; endcase endmodule");
+    memset(state,0,sizeof(state)); in[0]=1;
+    for(unsigned i=0;i<4;i++) {in[1]=i; assert(!vs_step(&c,in,state,out)); assert(out[2]==(i==0?3:i==3?9:7));}
+    valid("module t(input clk, input en, output reg a, output reg b); always @(posedge clk) begin a<=1; if(en) a<=0; b<=a; end endmodule");
+    memset(state,0,sizeof(state)); in[0]=1; in[1]=0;
+    assert(!vs_step(&c,in,state,out)); assert(out[2]==1 && out[3]==0);
+    in[1]=1; assert(!vs_step(&c,in,state,out)); assert(out[2]==0 && out[3]==1);
+    invalid("module t(input clk, output reg q); always @(posedge clk) q<=1; always @(posedge clk) q<=0; endmodule");
+    invalid("module t(input clk, output reg q); always @(posedge clk) case(clk) default:q<=0; 1:q<=1; endcase endmodule");
+    valid("module m(input [1:0] sel, input [3:0] a,b, output reg [3:0] y); always @(*) begin y=4'd0; case(sel) 0:y=a; 1:y=b; default:y=4'd5; endcase end endmodule");
+    memset(in,0,sizeof(in)); in[1]=10; in[2]=6;
+    for(unsigned i=0;i<4;i++) {in[0]=i; assert(!vs_eval(&c,in,out)); assert(out[3]==(i==0?10:i==1?6:5));}
+    valid("module m(input [3:0] a, output reg [3:0] y); reg [1:0] t; always @* begin t=a+4'd1; y=t; end endmodule");
+    in[0]=7; assert(!vs_eval(&c,in,out)); assert(out[1]==0);
+    invalid("module m(input a, output reg y); always @* if(a) y=1; endmodule");
+    invalid("module m(input a, output reg y); always @* y<=a; endmodule");
     puts("All simulator tests passed");
 }

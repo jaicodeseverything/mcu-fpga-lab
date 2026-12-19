@@ -6,8 +6,8 @@
 #include <errno.h>
 
 enum { IN=1, OUT, WIRE };
-enum { REF=1, LIT, INV, LNOT, AND, XOR, OR, ADD, SUB, EQ, NE, LT, GT, LE, GE, MUX, SLICE };
-typedef struct { vs_circuit *c; const char *p; char tok[VS_NAME]; int line, bad; } parser;
+enum { REF=1, LIT, INV, LNOT, AND, XOR, OR, ADD, SUB, EQ, NE, LT, GT, LE, GE, MUX, SLICE, CAST };
+typedef struct { vs_circuit *c; const char *p; char tok[VS_NAME]; int line, bad, block_id, comb; } parser;
 static uint32_t mask(int w) { return w>=32?UINT32_MAX:((UINT32_C(1)<<w)-1); }
 static void fail(parser *p,const char *msg) {
     if(!p->bad) snprintf(p->c->error,sizeof(p->c->error),"Line %d: %s (near '%s')",p->line,msg,p->tok);
@@ -118,7 +118,10 @@ static int atom(parser *p,int depth) {
         int i=find(p,p->tok);
         if(i<0 || !p->c->signals[i].kind) {fail(p,"Unknown signal"); return -1;}
         int w=p->c->signals[i].width; next(p);
-        int n=addnode(p,REF,i,0,0,w,0);
+        int n=(p->comb && p->c->signals[i].driver==p->block_id &&
+               p->c->signals[i].root>=0) ?
+               addnode(p,CAST,p->c->signals[i].root,0,0,w,0) :
+               addnode(p,REF,i,0,0,w,0);
         if(take(p,"[")) {
             int hi=decimal(p), lo=hi;
             if(take(p,":")) lo=decimal(p);
@@ -152,6 +155,78 @@ static int expr(parser *p,int min,int depth) {
         a=addnode(p,MUX,a,b,c,maxw(width(p,b),width(p,c)),0);
     }
     return a;
+}
+// Compile procedural control flow into next-state muxes. RHS references always
+// read the pre-edge state, as required for nonblocking assignments.
+static int guard_and(parser *p,int a,int b) {
+    if(a<0) return b;
+    int zero=addnode(p,LIT,0,0,0,1,0);
+    return addnode(p,MUX,a,b,zero,maxw(1,width(p,b)),0);
+}
+static int negated(parser *p,int a) {return addnode(p,LNOT,a,0,0,1,0);}
+static void statement(parser *p,int guard,int depth) {
+    if(p->bad) return;
+    if(depth>16) {fail(p,"Statement nesting too deep"); return;}
+    if(take(p,";")) return;
+    if(take(p,"begin")) {
+        while(!p->bad && p->tok[0] && !is(p,"end")) statement(p,guard,depth+1);
+        need(p,"end"); return;
+    }
+    if(take(p,"if")) {
+        need(p,"("); int cond=expr(p,1,0); need(p,")");
+        int yes=guard_and(p,guard,cond);
+        statement(p,yes,depth+1);
+        if(take(p,"else")) {
+            int no=guard_and(p,guard,negated(p,cond));
+            statement(p,no,depth+1);
+        }
+        return;
+    }
+    if(take(p,"case")) {
+        need(p,"("); int selector=expr(p,1,0); need(p,")");
+        int matched=-1, seen_default=0;
+        while(!p->bad && p->tok[0] && !is(p,"endcase")) {
+            if(seen_default) {fail(p,"Default must be the last case item"); return;}
+            if(take(p,"default")) {
+                seen_default=1; need(p,":");
+                int g=matched<0?guard:guard_and(p,guard,negated(p,matched));
+                statement(p,g,depth+1);
+            } else {
+                int match=-1;
+                do {
+                    if(!isdigit((unsigned char)p->tok[0])) {fail(p,"Case labels must be numeric literals"); return;}
+                    int label=literal(p);
+                    int eq=addnode(p,EQ,selector,label,0,1,0);
+                    match=match<0?eq:addnode(p,OR,match,eq,0,1,0);
+                } while(!p->bad && take(p,","));
+                need(p,":");
+                int g=match;
+                if(matched>=0) g=guard_and(p,negated(p,matched),g);
+                g=guard_and(p,guard,g);
+                statement(p,g,depth+1);
+                matched=matched<0?match:addnode(p,OR,matched,match,0,1,0);
+            }
+        }
+        need(p,"endcase"); return;
+    }
+    int i=find(p,p->tok);
+    if(i<0 || !p->c->signals[i].is_reg || p->c->signals[i].kind==IN ||
+       (p->c->signals[i].root>=0 && p->c->signals[i].driver!=p->block_id)) {
+        fail(p,"Expected a reg driven by this clocked block"); return;
+    }
+    vs_signal *sig=&p->c->signals[i];
+    next(p); need(p,p->comb?"=":"<="); int rhs=expr(p,1,0); need(p,";");
+    if(p->bad) return;
+    if(guard>=0) {
+        int old=sig->root;
+        if(old<0 && p->comb) {
+            fail(p,"Give combinational reg a default before conditional assignment"); return;
+        }
+        if(old<0) old=addnode(p,REF,i,0,0,sig->width,0);
+        rhs=addnode(p,MUX,guard,rhs,old,maxw(width(p,rhs),width(p,old)),0);
+    }
+    if(!p->comb && !sig->sequential) p->c->seq_count++;
+    sig->root=rhs; sig->sequential=!p->comb; sig->driver=p->block_id;
 }
 int vs_compile(vs_circuit *c,const char *source) {
     memset(c,0,sizeof(*c)); c->clock=-1; parser p={.c=c,.p=source,.line=1}; next(&p);
@@ -192,25 +267,26 @@ int vs_compile(vs_circuit *c,const char *source) {
             if(!p.bad) c->signals[i].root=root;
             need(&p,";");
         } else if(take(&p,"always")) {
-            need(&p,"@"); need(&p,"("); need(&p,"posedge");
-            int clk=find(&p,p.tok);
-            if(clk<0 || c->signals[clk].kind!=IN || c->signals[clk].width!=1) {
-                fail(&p,"Clock must be a scalar input"); break;
-            }
-            if(c->clock>=0 && c->clock!=clk) {fail(&p,"Only one clock supported"); break;}
-            c->clock=clk; next(&p); need(&p,")");
-            int block=take(&p,"begin"), statements=0;
-            do {
-                int i=find(&p,p.tok);
-                if(i<0 || !c->signals[i].is_reg || c->signals[i].kind==IN || c->signals[i].root>=0) {
-                    fail(&p,"Expected an undriven reg"); break;
+            p.block_id++;
+            need(&p,"@");
+            if(take(&p,"*")) {
+                p.comb=1;
+            } else {
+                need(&p,"(");
+                if(take(&p,"*")) {
+                    need(&p,")"); p.comb=1;
+                } else {
+                    p.comb=0; need(&p,"posedge");
+                    int clk=find(&p,p.tok);
+                    if(clk<0 || c->signals[clk].kind!=IN || c->signals[clk].width!=1) {
+                        fail(&p,"Clock must be a scalar input"); break;
+                    }
+                    if(c->clock>=0 && c->clock!=clk) {fail(&p,"Only one clock supported"); break;}
+                    c->clock=clk; next(&p); need(&p,")");
                 }
-                next(&p); need(&p,"<="); int root=expr(&p,1,0);
-                if(!p.bad) {c->signals[i].root=root; c->signals[i].sequential=1; c->seq_count++;}
-                need(&p,";"); statements++;
-            } while(block && !p.bad && !is(&p,"end") && p.tok[0]);
-            if(block) need(&p,"end");
-            if(!statements) fail(&p,"Empty clocked block");
+            }
+            statement(&p,-1,0);
+            p.comb=0;
         } else fail(&p,"Unsupported statement");
     }
     need(&p,"endmodule");
@@ -231,6 +307,10 @@ static int eval(const vs_circuit *c,int n,const uint32_t *v,int context,int dept
     vs_node t=c->nodes[n]; int w=maxw(t.width,context); uint32_t a=0,b=0,d=0;
     if(t.op==REF) {*result=v[t.a]&mask(w); return 0;}
     if(t.op==LIT) {*result=t.value&mask(w); return 0;}
+    if(t.op==CAST) {
+        if(eval(c,t.a,v,t.width,depth+1,&a)) return -1;
+        *result=a&mask(t.width); return 0;
+    }
     if(t.op==SLICE) {
         if(eval(c,t.a,v,0,depth+1,&a)) return -1;
         *result=(a>>t.b)&mask(t.width); return 0;
@@ -261,7 +341,7 @@ static int ready(const vs_circuit *c,int n,const uint8_t *done,int depth) {
     if(t.op==REF) return done[t.a];
     if(t.op==LIT) return 1;
     if(!ready(c,t.a,done,depth+1)) return 0;
-    if(t.op==INV || t.op==LNOT || t.op==SLICE) return 1;
+    if(t.op==INV || t.op==LNOT || t.op==SLICE || t.op==CAST) return 1;
     if(!ready(c,t.b,done,depth+1)) return 0;
     return t.op!=MUX || ready(c,t.c,done,depth+1);
 }

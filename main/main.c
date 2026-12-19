@@ -64,6 +64,24 @@ static void stage7_selftest(void)
     ESP_LOGI(tag,"Stage 7 self-test passed: 4-bit counter wraps after 16 edges");
 }
 
+static void stage8_selftest(void)
+{
+    const char *example="module ctr(input clk, input rst, input en, output reg [3:0] q); "
+        "always @(posedge clk) begin if(rst) q<=0; else if(en) q<=q+4'd1; end endmodule";
+    uint32_t in[VS_MAX_SIGNALS]={0}, state[VS_MAX_SIGNALS]={0}, out[VS_MAX_SIGNALS];
+    if(vs_compile(&circuit,example)) { ESP_LOGE(tag,"Stage 8 compile failed"); return; }
+    in[0]=1; in[2]=1;
+    if(vs_step(&circuit,in,state,out) || out[3]!=1) goto failed;
+    in[2]=0;
+    if(vs_step(&circuit,in,state,out) || out[3]!=1) goto failed;
+    in[1]=1;
+    if(vs_step(&circuit,in,state,out) || out[3]!=0) goto failed;
+    ESP_LOGI(tag,"Stage 8 self-test passed: reset, enable and hold");
+    return;
+failed:
+    ESP_LOGE(tag,"Stage 8 conditional self-test failed");
+}
+
 static void simulate_clocked(void)
 {
     uint32_t in[VS_MAX_SIGNALS]={0}, state[VS_MAX_SIGNALS]={0}, out[VS_MAX_SIGNALS];
@@ -173,6 +191,7 @@ void app_main(void)
     nvs_close(settings);
     stage6_selftest();
     stage7_selftest();
+    stage8_selftest();
     simulate();
     ESP_ERROR_CHECK(tinyusb_msc_set_storage_mount_point(storage,TINYUSB_MSC_STORAGE_MOUNT_USB));
     tinyusb_config_t usb=TINYUSB_DEFAULT_CONFIG();

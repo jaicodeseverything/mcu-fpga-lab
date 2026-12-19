@@ -3,7 +3,7 @@
 #define VS_MAX_SIGNALS 64
 #define VS_MAX_NODES 256
 #define VS_NAME 32
-typedef struct { char name[VS_NAME]; int kind, root, width, is_reg, sequential; } vs_signal;
+typedef struct { char name[VS_NAME]; int kind, root, width, is_reg, sequential, driver; } vs_signal;
 typedef struct { int op, a, b, c, width; uint32_t value; } vs_node;
 typedef struct {
     vs_signal signals[VS_MAX_SIGNALS];

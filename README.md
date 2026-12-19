@@ -15,7 +15,7 @@ This is a teaching prototype. It does not synthesize an FPGA bitstream or implem
 | 5 | Bitwise logic and logical negation |
 | 6 | Unsigned buses up to 32 bits, addition, subtraction, comparisons, muxes and selects |
 | 7 | One rising-edge clock, registers and simultaneous nonblocking updates; optional GPIO and PWM |
-| 8 | General behavioral statements and conditionals planned |
+| 8 | Clocked and combinational if/else, case and begin/end blocks |
 | 9 | Testbenches planned |
 | 10 | VCD waveform export planned |
 
@@ -57,6 +57,14 @@ endmodule
 
 The simulator starts registers at zero and prints cycle 0 through 16. All clocked blocks must use the same scalar input clock. Other inputs alternate between zero and all ones in the demonstration run. For combinational designs, all combinations are printed for up to eight input bits. Larger designs use eight deterministic samples.
 
+## Stage 8 behavioral blocks
+
+See `examples/enabled_counter.v` for a synchronous reset and enable, and `examples/case_mux.v` for a combinational selector.
+
+Clocked blocks support nonblocking assignments (`<=`), nested `if/else`, `case` with numeric labels and an optional final `default`, and `begin/end`. Registers hold their previous value when no branch assigns them. Each register may be driven by only one block.
+
+Combinational `always @(*)` and `always @*` blocks use blocking assignments (`=`). Give each combinational register an unconditional default assignment before conditional assignments. The parser rejects potentially incomplete assignments to avoid modeling latches. Case wildcard matching, blocking assignments in clocked blocks, asynchronous resets and arbitrary sensitivity lists are unsupported.
+
 ## Physical GPIO and clock
 
 Physical outputs are **off by default**. Add explicit comments to `project.v` to opt in. Verify your board schematic and connected circuitry before choosing a pin. The examples use GPIO4 only as a placeholder.
@@ -92,7 +100,7 @@ The directive maps an unsigned output of 1–16 bits to one LEDC channel. Its fi
 
 Supported constructs include `input`, `output`, `wire`, `reg`, `assign`, `always @(posedge clk)`, nonblocking register assignments, unsigned `[N:0]` declarations, constant bit/part selects, bitwise operations, `!`, `+`, `-`, comparisons and `?:`. Registers initialize to zero in the simulator.
 
-Signed arithmetic, concatenation, arbitrary ranges, multiplication, delays, X/Z values, hierarchy, multiple clocks, falling edges, conditional statements and general testbenches remain unsupported. Timing is not cycle-accurate to a physical FPGA.
+Signed arithmetic, concatenation, arbitrary ranges, multiplication, delays, X/Z values, hierarchy, multiple clocks, falling edges and general testbenches remain unsupported. Timing is not cycle-accurate to a physical FPGA.
 
 ## Layout
 
