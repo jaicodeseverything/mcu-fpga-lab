@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://mcu-fpga-lab.vercel.app/sitemap.xml
