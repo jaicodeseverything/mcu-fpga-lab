@@ -1,4 +1,6 @@
 #include "ble_runtime.h"
+#include "sdkconfig.h"
+#if CONFIG_BT_NIMBLE_ENABLED
 #include <string.h>
 #include "esp_log.h"
 #include "host/ble_hs.h"
@@ -187,3 +189,11 @@ void lab_ble_tx(bool bit) {
         ble_gatts_notify_custom(s_conn_handle, s_tx_handle, om);
     }
 }
+
+void lab_bt_start(void) {}
+void lab_bt_stop(void) {}
+bool lab_bt_present(void) { return false; }
+bool lab_bt_connected(void) { return false; }
+bool lab_bt_rx(void) { return false; }
+void lab_bt_tx(bool bit) { (void)bit; }
+#endif

@@ -2,7 +2,7 @@
 
 An MCU platform for experimenting with a small Verilog interpreter. Edit a source file on a USB drive, run it in software, and inspect results over UART. Optional directives map signals to physical GPIO and an LEDC PWM channel.
 
-Supported targets are **ESP32-S3** and **Raspberry Pi Pico / Pico W** (shared UF2 firmware). Original ESP32, Pico 2 and Pico 2 W remain planned.
+Supported targets are **ESP32-S3**, **original ESP32**, and **Raspberry Pi Pico / Pico W** (shared UF2 firmware). Pico 2 and Pico 2 W remain planned.
 
 This is a teaching prototype. It does not synthesize an FPGA bitstream or implement the full Verilog language.
 
@@ -196,6 +196,28 @@ Signed arithmetic, arbitrary packed ranges, X/Z values, positional module connec
 - `main/main.c` handles USB storage, boot self-tests and serial output.
 - `examples/` contains sample projects (`adder.v`, `ble_demo.v`, `bt_classic_demo.v`, `case_mux.v`, `counter.v`, `enabled_counter.v`, `events.v`, `gates.v`, `gpio_clock.v`, `gpio_counter.v`, `hierarchy.v`, `mux.v`, `operators.v`, `pll_demo.v`, `pwm.v`, `ram.v`, `ram_testbench.v`, `testbench.v`, `wifi_demo.v`).
 - `tests/` and `scripts/` contain host tests and QEMU helpers.
+
+## Original ESP32 firmware
+
+Original ESP32 (`MCU-FPGA-Lab-ESP32-full.bin` / `MCU-FPGA-Lab-ESP32-app.bin`) includes the full Stages 1–15 Verilog simulator, structural gate primitives, PLL control (`@pll`, `@pll_lock`), safe GPIO (`4–5`, `12–19`, `21–23`, `25–27`, `32–33`) / PWM, Wi-Fi (`wifi.txt`, UDP port `4242`), and **dual-mode Bluedroid Bluetooth (both BLE GATT `@ble_*` and Classic BT SPP `@bt_*`)**.
+
+Because original ESP32 has no native USB OTG peripheral, it mounts the same 1 MiB FAT storage partition internally and exposes a UART console at **115200 baud**:
+
+- `help` — list commands
+- `run` — re-run `/data/project.v`
+- `status` / `wave` / `cat` — print `/data/status.txt`, `/data/wave.vcd`, or `/data/project.v`
+- `put` — upload new `project.v` (terminate with a line containing `EOF`), save, and run
+- `wifi <ssid> <pass|-> <peer_ip>` — save `/data/wifi.txt` and connect
+
+```bash
+# First installation, offset 0x0
+python -m esptool --chip esp32 -p /dev/ttyUSB0 write-flash 0x0 MCU-FPGA-Lab-ESP32-full.bin
+
+# App-only update, offset 0x10000
+python -m esptool --chip esp32 -p /dev/ttyUSB0 write-flash 0x10000 MCU-FPGA-Lab-ESP32-app.bin
+```
+
+Rebuild with `./scripts/build-esp32.sh`. Verified booting and passing Stages 6–15 self-tests + FATFS format + `wave.vcd` + UART console in `qemu-system-xtensa -machine esp32`.
 
 ## Shared Pico / Pico W firmware
 

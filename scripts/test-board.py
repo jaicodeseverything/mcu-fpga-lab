@@ -38,10 +38,11 @@ def run_esptool(args):
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
-def check_esp32s3(port: str, flash_bin: str | None, timeout_s: float) -> bool:
+def check_esp(chip: str, port: str, flash_bin: str | None, timeout_s: float) -> bool:
     ok = True
-    print(f"[ESP32-S3] Probing {port} with esptool...")
-    res = run_esptool(["--chip", "esp32s3", "-p", port, "flash-id"])
+    label = "ESP32-S3" if chip == "esp32s3" else "ESP32"
+    print(f"[{label}] Probing {port} with esptool...")
+    res = run_esptool(["--chip", chip, "-p", port, "flash-id"])
     if res.returncode != 0:
         print("FAIL: esptool flash-id failed:")
         print(res.stdout + res.stderr)
@@ -54,7 +55,7 @@ def check_esp32s3(port: str, flash_bin: str | None, timeout_s: float) -> bool:
     with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as tf:
         part_path = tf.name
     try:
-        pr = run_esptool(["--chip", "esp32s3", "-p", port, "read-flash", "0x8000", "0x1000", part_path])
+        pr = run_esptool(["--chip", chip, "-p", port, "read-flash", "0x8000", "0x1000", part_path])
         if pr.returncode != 0:
             print("FAIL: could not read partition table at 0x8000")
             return False
@@ -76,7 +77,7 @@ def check_esp32s3(port: str, flash_bin: str | None, timeout_s: float) -> bool:
     # Optional app-only flash
     if flash_bin:
         print(f"[ESP32-S3] Flashing app image {flash_bin} at 0x10000...")
-        fr = run_esptool(["--chip", "esp32s3", "-p", port, "-b", "460800", "write-flash", "0x10000", flash_bin])
+        fr = run_esptool(["--chip", chip, "-p", port, "-b", "460800", "write-flash", "0x10000", flash_bin])
         if fr.returncode != 0:
             print("FAIL: esptool write-flash failed:")
             print(fr.stdout + fr.stderr)
@@ -117,10 +118,11 @@ def check_esp32s3(port: str, flash_bin: str | None, timeout_s: float) -> bool:
     else:
         print("  WARN: 'Waveform saved to wave.vcd' not seen in boot window")
 
-    if "USB storage ready" in log:
-        print("  PASS: USB storage ready")
+    ready_marker = "USB storage ready" if chip == "esp32s3" else "UART console ready"
+    if ready_marker in log:
+        print(f"  PASS: {ready_marker}")
     else:
-        print("  FAIL: 'USB storage ready' not seen")
+        print(f"  FAIL: '{ready_marker}' not seen")
         ok = False
 
     if "Found 8MB PSRAM" in log or "SPI SRAM memory test OK" in log:
@@ -170,19 +172,19 @@ def check_pico(drive: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="MCU FPGA Lab cross-platform board test suite")
-    ap.add_argument("--board", choices=["esp32s3", "pico"], required=True, help="Target board family")
-    ap.add_argument("--port", help="Serial port for ESP32-S3 (e.g. /dev/ttyACM0 or COM3)")
-    ap.add_argument("--flash", help="Optional ESP32-S3 app .bin to flash at 0x10000 before testing")
+    ap.add_argument("--board", choices=["esp32s3", "esp32", "pico"], required=True, help="Target board family")
+    ap.add_argument("--port", help="Serial port for ESP32 / ESP32-S3 (e.g. /dev/ttyACM0 or COM3)")
+    ap.add_argument("--flash", help="Optional ESP32 / ESP32-S3 app .bin to flash at 0x10000 before testing")
     ap.add_argument("--timeout", type=float, default=5.0, help="UART boot log capture seconds (default: 5.0)")
-    ap.add_argument("--drive", help="Mounted Pico / Pico W Lab USB drive path")
+    ap.add_argument("--drive", help="Mounted Pico / Pico W (or ESP32-S3) Lab USB drive path")
     args = ap.parse_args()
 
-    if args.board == "esp32s3":
+    if args.board in ("esp32s3", "esp32"):
         if not args.port:
-            ap.error("--port is required for --board esp32s3")
-        passed = check_esp32s3(args.port, args.flash, args.timeout)
+            ap.error(f"--port is required for --board {args.board}")
+        passed = check_esp(args.board, args.port, args.flash, args.timeout)
         if passed and args.drive:
-            passed = check_drive(args.drive, "ESP32-S3")
+            passed = check_drive(args.drive, args.board.upper())
     else:
         if not args.drive:
             ap.error("--drive is required for --board pico")

@@ -23,7 +23,8 @@ static struct {
     uint32_t pll_ticks;
     int w_present, w_connected, w_rx, w_tx;
     int b_present, b_connected, b_rx, b_tx;
-    bool last_tx, last_ble_tx;
+    int c_present, c_connected, c_rx, c_tx;
+    bool last_tx, last_ble_tx, last_bt_tx;
     TaskHandle_t task;
     esp_timer_handle_t timer;
     SemaphoreHandle_t stopped;
@@ -35,13 +36,20 @@ static int signal_id(const vs_circuit *c,const char *name) {
     for(int i=0;i<c->ns;i++) if(!strcmp(name,c->signals[i].name)) return i;
     return -1;
 }
-// Restrict to a conservative set of S3 pins. Board-specific connections still require review.
+// Restrict to a conservative set of pins. Board-specific connections still require review.
+#if CONFIG_IDF_TARGET_ESP32
+static int allowed_pin(int pin) {
+    return (pin==4||pin==5||(pin>=12&&pin<=19)||(pin>=21&&pin<=23)||(pin>=25&&pin<=27)||pin==32||pin==33);
+}
+#else
 static int allowed_pin(int pin) {return pin>=4 && pin<=18;}
+#endif
 static int parse(const vs_circuit *c,const char *src) {
     io.clock=-1; io.hz=10; io.pwm_index=-1;
     io.pll_clk=-1; io.pll_lock=-1; io.pll_mul=1; io.pll_div=1; io.pll_hz=0; io.pll_ticks=0;
     io.w_present=io.w_connected=io.w_rx=io.w_tx=-1;
     io.b_present=io.b_connected=io.b_rx=io.b_tx=-1;
+    io.c_present=io.c_connected=io.c_rx=io.c_tx=-1;
     while(*src) {
         const char *end=strchr(src,'\n'); if(!end) end=src+strlen(src);
         const char *p=src; while(p<end && isspace((unsigned char)*p)) p++;
@@ -82,6 +90,15 @@ static int parse(const vs_circuit *c,const char *src) {
                               !strcmp(cmd,"@ble_connected")?&io.b_connected:
                               !strcmp(cmd,"@ble_rx")?&io.b_rx:&io.b_tx;
                     int kind=slot==&io.b_tx?2:1;
+                    if(fields!=2 || *slot>=0 || c->signals[id].kind!=kind ||
+                       c->signals[id].width!=1) return -1;
+                    *slot=id;
+                } else if(!strcmp(cmd,"@bt_present") || !strcmp(cmd,"@bt_connected") ||
+                          !strcmp(cmd,"@bt_rx") || !strcmp(cmd,"@bt_tx")) {
+                    int *slot=!strcmp(cmd,"@bt_present")?&io.c_present:
+                              !strcmp(cmd,"@bt_connected")?&io.c_connected:
+                              !strcmp(cmd,"@bt_rx")?&io.c_rx:&io.c_tx;
+                    int kind=slot==&io.c_tx?2:1;
                     if(fields!=2 || *slot>=0 || c->signals[id].kind!=kind ||
                        c->signals[id].width!=1) return -1;
                     *slot=id;
@@ -150,6 +167,9 @@ static void runner(void *arg) {
         if(io.b_present>=0) in[io.b_present]=lab_ble_present();
         if(io.b_connected>=0) in[io.b_connected]=lab_ble_connected();
         if(io.b_rx>=0) in[io.b_rx]=lab_ble_rx();
+        if(io.c_present>=0) in[io.c_present]=lab_bt_present();
+        if(io.c_connected>=0) in[io.c_connected]=lab_bt_connected();
+        if(io.c_rx>=0) in[io.c_rx]=lab_bt_rx();
         int rc=vs_event(io.c,in,prev,state,val);
         if(!rc) {
             memcpy(prev,val,io.c->ns*sizeof(*prev));
@@ -161,6 +181,10 @@ static void runner(void *arg) {
             if(io.b_tx>=0) {
                 bool bit=(val[io.b_tx]&1)!=0;
                 if(bit!=io.last_ble_tx && lab_ble_connected()) {lab_ble_tx(bit); io.last_ble_tx=bit;}
+            }
+            if(io.c_tx>=0) {
+                bool bit=(val[io.c_tx]&1)!=0;
+                if(bit!=io.last_bt_tx && lab_bt_connected()) {lab_bt_tx(bit); io.last_bt_tx=bit;}
             }
         }
         else {ESP_LOGE(TAG,"Runtime evaluation failed; stopping output updates");
@@ -181,6 +205,7 @@ void io_stop(void) {
         gpio_reset_pin(io.map[j].pin);
     }
     lab_ble_stop();
+    lab_bt_stop();
     memset(&io,0,sizeof(io));
 }
 void io_start(const vs_circuit *c,const char *source) {
@@ -188,9 +213,11 @@ void io_start(const vs_circuit *c,const char *source) {
     io.c=c;
     if(parse(c,source)) {ESP_LOGE(TAG,"Invalid IO directive; physical IO disabled"); io_stop(); return;}
     bool want_ble=(io.b_present>=0 || io.b_connected>=0 || io.b_rx>=0 || io.b_tx>=0);
-    if(!io.count && io.clock<0 && io.pll_clk<0 && io.pll_lock<0 && io.w_present<0 && io.w_connected<0 && io.w_rx<0 && io.w_tx<0 && !want_ble) return;
+    bool want_bt=(io.c_present>=0 || io.c_connected>=0 || io.c_rx>=0 || io.c_tx>=0);
+    if(!io.count && io.clock<0 && io.pll_clk<0 && io.pll_lock<0 && io.w_present<0 && io.w_connected<0 && io.w_rx<0 && io.w_tx<0 && !want_ble && !want_bt) return;
     if(io.pll_hz>0) ESP_LOGI(TAG,"PLL configured: *%d/%d -> %d Hz",io.pll_mul,io.pll_div,io.pll_hz);
     if(want_ble) lab_ble_start();
+    if(want_bt) lab_bt_start();
     if(c->seq_count && io.clock<0) {ESP_LOGE(TAG,"Clocked IO needs @clock name Hz"); io_stop(); return;}
     for(int j=0;j<io.count;j++) {
         mapping m=io.map[j];

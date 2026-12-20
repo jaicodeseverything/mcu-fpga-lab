@@ -86,6 +86,7 @@ Desktop.ini
 /tests/*.log
 /build-lab/
 /build-s3-*/
+/build-esp32/
 /release-firmware/
 !website/firmware/*.bin
 /build-pico-w/

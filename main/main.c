@@ -8,9 +8,13 @@
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "wear_levelling.h"
+#if CONFIG_IDF_TARGET_ESP32
+#include "esp_vfs_fat.h"
+#else
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
 #include "tinyusb_msc.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "vsim.h"
@@ -28,9 +32,11 @@ static void write_status(const char *msg) {
     fclose(sf);
 }
 static const char *tag="esp_fpga";
+#if !CONFIG_IDF_TARGET_ESP32
 static tinyusb_msc_storage_handle_t storage;
 static volatile bool run_requested=false;
 static volatile bool armed=false;
+#endif
 static vs_circuit circuit;
 static char source[SOURCE_LIMIT+1];
 static const char initial[] =
@@ -38,6 +44,7 @@ static const char initial[] =
     "  assign y = a & b;\n"
     "endmodule\n";
 
+#if !CONFIG_IDF_TARGET_ESP32
 static void storage_event(tinyusb_msc_storage_handle_t h, tinyusb_msc_event_t *e, void *arg)
 {
     (void)h; (void)arg;
@@ -46,6 +53,7 @@ static void storage_event(tinyusb_msc_storage_handle_t h, tinyusb_msc_event_t *e
         run_requested=true;
     }
 }
+#endif
 
 static void stage6_selftest(void)
 {
@@ -286,6 +294,14 @@ void app_main(void)
     const esp_partition_t *part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_DATA_FAT,"storage");
     if(!part) { ESP_LOGE(tag,"Missing storage partition"); return; }
     static wl_handle_t wl=WL_INVALID_HANDLE;
+#if CONFIG_IDF_TARGET_ESP32
+    const esp_vfs_fat_mount_config_t mcfg={
+        .format_if_mount_failed=initialized==0,
+        .max_files=4,
+        .allocation_unit_size=CONFIG_WL_SECTOR_SIZE
+    };
+    ESP_ERROR_CHECK(esp_vfs_fat_spiflash_mount_rw_wl("/data","storage",&mcfg,&wl));
+#else
     ESP_ERROR_CHECK(wl_mount(part,&wl));
     tinyusb_msc_storage_config_t cfg={
         .medium.wl_handle=wl,
@@ -294,6 +310,7 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(tinyusb_msc_new_storage_spiflash(&cfg,&storage));
     ESP_ERROR_CHECK(tinyusb_msc_set_storage_callback(storage_event,NULL));
+#endif
     // Only initialize a missing project on our dedicated storage partition.
     FILE *f=fopen(PROJECT_PATH,"rb");
     if(f) fclose(f);
@@ -317,6 +334,57 @@ void app_main(void)
     stage9_selftest();
     stage15_selftest();
     simulate();
+#if CONFIG_IDF_TARGET_ESP32
+    ESP_LOGI(tag,"UART console ready (115200): help | run | status | wave | cat | put | wifi <ssid> <pass|-> <ip>");
+    char line[256];
+    for(;;) {
+        if(!fgets(line,sizeof(line),stdin)) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+        size_t len=strlen(line);
+        while(len && (line[len-1]=='\n'||line[len-1]=='\r')) line[--len]=0;
+        if(!len) continue;
+        if(!strcmp(line,"help")) {
+            printf("Commands: help, run, status, wave, cat, put (end with EOF), wifi <ssid> <pass|-> <ip>\n");
+        } else if(!strcmp(line,"run")) {
+            simulate();
+        } else if(!strcmp(line,"status") || !strcmp(line,"wave") || !strcmp(line,"cat")) {
+            const char *path=!strcmp(line,"status")?STATUS_PATH:!strcmp(line,"wave")?"/data/wave.vcd":PROJECT_PATH;
+            FILE *rf=fopen(path,"rb");
+            if(!rf) printf("Cannot open %s\n",path);
+            else {
+                char buf[256]; size_t got;
+                while((got=fread(buf,1,sizeof(buf),rf))>0) fwrite(buf,1,got,stdout);
+                fclose(rf);
+                printf("\n");
+            }
+        } else if(!strcmp(line,"put")) {
+            FILE *wf=fopen(PROJECT_PATH,"wb");
+            if(!wf) { printf("Cannot write project.v\n"); continue; }
+            printf("Send Verilog source, finish with a line containing only EOF:\n");
+            size_t total=0;
+            while(fgets(line,sizeof(line),stdin)) {
+                size_t l=strlen(line);
+                if((l>=3 && !strncmp(line,"EOF",3)) && (l==3 || line[3]=='\n' || line[3]=='\r')) break;
+                if(total+l<=SOURCE_LIMIT) { fwrite(line,1,l,wf); total+=l; }
+            }
+            fclose(wf);
+            printf("Saved %zu bytes to project.v; running...\n",total);
+            simulate();
+        } else if(!strncmp(line,"wifi ",5)) {
+            char ssid[40]={0}, pass[72]={0}, ip[32]={0};
+            if(sscanf(line+5,"%39s %71s %31s",ssid,pass,ip)==3) {
+                FILE *wf=fopen("/data/wifi.txt","wb");
+                if(wf) {
+                    fprintf(wf,"%s\n%s\n%s\n",ssid,!strcmp(pass,"-")?"":pass,ip);
+                    fclose(wf);
+                    lab_wifi_configure("/data/wifi.txt");
+                    printf("Saved wifi.txt and connecting...\n");
+                }
+            } else printf("Usage: wifi <ssid> <pass|-> <peer_ip>\n");
+        } else {
+            printf("Unknown command: %s (type 'help')\n",line);
+        }
+    }
+#else
     ESP_ERROR_CHECK(tinyusb_msc_set_storage_mount_point(storage,TINYUSB_MSC_STORAGE_MOUNT_USB));
     tinyusb_config_t usb=TINYUSB_DEFAULT_CONFIG();
     ESP_ERROR_CHECK(tinyusb_driver_install(&usb));
@@ -331,4 +399,5 @@ void app_main(void)
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
+#endif
 }
